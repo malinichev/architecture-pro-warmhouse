@@ -1,0 +1,30 @@
+@startuml components-telemetry
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «Сервис телеметрии»
+
+Container_Boundary(tel, "Сервис телеметрии — NestJS") {
+  Component(consumer, "TelemetryConsumer", "NestJS RMQ transport", "Читает очередь device.telemetry, разбирает и проверяет сообщения")
+  Component(ingest, "IngestService", "NestJS, class-validator", "Валидация значения и единиц, дедупликация, буферизация и пакетная запись")
+  Component(repo, "ReadingsRepository", "TypeORM, SQL", "Запись в партиционированную по месяцам таблицу readings, выборки за период")
+  Component(api, "TelemetryController", "NestJS REST", "Последнее значение, история, агрегаты по комнате и устройству")
+  Component(state, "StatePublisher", "NestJS ClientProxy (RMQ)", "Публикует device.state-changed для WebSocket и сценариев")
+  Component(retention, "RetentionJob", "@nestjs/schedule", "Удаляет старые партиции и считает суточные агрегаты")
+}
+
+ContainerDb(db, "БД телеметрии", "PostgreSQL", "readings (партиции по месяцам), daily_stats")
+ContainerQueue(rabbit, "RabbitMQ", "AMQP", "device.telemetry, device.state-changed")
+Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+
+Rel(rabbit, consumer, "Сообщения телеметрии", "AMQP")
+Rel(consumer, ingest, "Передаёт показание", "in-process")
+Rel(ingest, repo, "Пакетная запись", "in-process")
+Rel(ingest, state, "Свежее значение", "in-process")
+Rel(state, rabbit, "Публикует device.state-changed", "AMQP")
+Rel(gateway, api, "Запросы истории и графиков", "HTTP / JSON")
+Rel(api, repo, "SELECT и агрегаты", "in-process")
+Rel(repo, db, "SQL", "SQL")
+Rel(retention, repo, "Чистит старые партиции", "in-process")
+
+LAYOUT_WITH_LEGEND()
+@enduml

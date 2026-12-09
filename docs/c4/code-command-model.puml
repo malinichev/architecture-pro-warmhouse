@@ -1,0 +1,117 @@
+@startuml code-command-model
+!theme plain
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+
+title C4 Code: модель команды в сервисе устройств (TypeScript)
+
+package "src/devices/domain" as domain {
+  enum CommandStatus {
+    ACCEPTED
+    DISPATCHED
+    ACKED
+    COMPLETED
+    FAILED
+  }
+
+  class Command <<entity>> {
+    - id: CommandId
+    - deviceId: string
+    - householdId: string
+    - capability: string
+    - value: unknown
+    - requestId: string
+    - status: CommandStatus
+    - attempts: number
+    - deadline: Date
+    + accept(now: Date): void
+    + markDispatched(now: Date): void
+    + applyResult(state: DeviceState): void
+    + canRetry(now: Date): boolean
+  }
+
+  class DeviceState <<entity>> {
+    - deviceId: string
+    - desired: Record<string, unknown>
+    - reported: Record<string, unknown>
+    - updatedAt: Date
+    + reconcile(reported: Record<string, unknown>): boolean
+    + isInSync(): boolean
+  }
+}
+
+package "src/devices/application" as app {
+  class CommandsService {
+    - commands: CommandRepository
+    - idempotency: IdempotencyStore
+    - catalog: CatalogService
+    - publisher: CommandPublisher
+    - clock: Clock
+    + send(dto: SendCommandDto): Promise<CommandId>
+    + onResult(event: CommandResultEvent): Promise<void>
+  }
+
+  interface CommandRepository {
+    + save(command: Command): Promise<void>
+    + findById(id: CommandId): Promise<Command | null>
+    + findExpired(now: Date): Promise<Command[]>
+    + saveState(state: DeviceState): Promise<void>
+  }
+
+  interface IdempotencyStore {
+    + acquire(key: string): Promise<boolean>
+  }
+
+  interface CommandPublisher {
+    + publish(command: Command): Promise<void>
+  }
+
+  interface Clock {
+    + now(): Date
+  }
+
+  class CatalogService <<application service>> {
+    + getCapabilities(deviceId: string): Promise<Capabilities>
+  }
+}
+
+package "src/devices/infrastructure" as infra {
+  class TypeOrmCommandRepository
+  class PostgresIdempotencyStore
+  class RmqCommandPublisher
+  class SystemClock
+}
+
+package "src/devices/api" as api {
+  class DevicesController <<REST>>
+  class ResultsConsumer <<RMQ consumer>>
+  class RetryScheduler <<cron>>
+  class SendCommandDto <<DTO>>
+}
+
+DevicesController ..> CommandsService : вызывает
+DevicesController ..> SendCommandDto
+CommandsService ..> Command : создаёт
+CommandsService --> CommandRepository
+CommandsService --> IdempotencyStore
+CommandsService --> CommandPublisher
+CommandsService --> CatalogService
+CommandsService --> Clock
+Command --> CommandStatus
+Command --> DeviceState
+ResultsConsumer ..> CommandsService : onResult
+RetryScheduler ..> CommandRepository : findExpired
+RetryScheduler ..> CommandsService : повтор
+TypeOrmCommandRepository ..|> CommandRepository
+PostgresIdempotencyStore ..|> IdempotencyStore
+RmqCommandPublisher ..|> CommandPublisher
+SystemClock ..|> Clock
+
+note bottom of Command
+  Инварианты:
+  • статус меняется только вперёд;
+  • не больше трёх попыток, иначе FAILED;
+  • после deadline команда не отправляется.
+end note
+
+@enduml

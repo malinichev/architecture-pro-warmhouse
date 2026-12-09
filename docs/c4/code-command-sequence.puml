@@ -1,0 +1,68 @@
+@startuml code-command-sequence
+!theme plain
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam shadowing false
+
+title C4 Code: выполнение команды управления устройством (NestJS)
+
+actor "Владелец\n(веб-приложение)" as user
+participant "API Gateway" as gw
+participant "CommandsService\n(сервис устройств)" as cmd
+participant "CatalogService\n(сервис устройств)" as cat
+database "PostgreSQL" as db
+queue "RabbitMQ\n(AMQP)" as rmq
+participant "MqttTransport\n(сервис устройств)" as mqtt
+participant "Устройство" as dev
+participant "ResultsConsumer\n(сервис устройств)" as res
+participant "RealtimeGateway\n(API Gateway)" as ws
+
+user -> gw : POST /v1/devices/{id}/commands\nIdempotency-Key: 7f3c…\n{capability:"switch", value:"on"}
+activate gw
+gw -> gw : JwtAuthGuard: проверка токена и householdId
+gw -> cmd : POST /internal/commands
+activate cmd
+cmd -> cat : getCapabilities(deviceId)
+activate cat
+cat --> cmd : ["switch","dim"], protocol="mqtt", online=true
+deactivate cat
+cmd -> cmd : Валидация значения и лимита частоты
+cmd -> db : INSERT command (status=ACCEPTED)\nUNIQUE (device_id, request_id)
+activate db
+db --> cmd : commandId
+deactivate db
+cmd -> rmq : publish "device.command" {commandId, deviceId, capability, value}
+cmd --> gw : 202 {commandId, status:"ACCEPTED"}
+deactivate cmd
+gw --> user : 202 Accepted
+deactivate gw
+
+rmq -> mqtt : consume "device.command"
+activate mqtt
+mqtt -> dev : MQTT publish home/{household}/{device}/cmd
+activate dev
+dev --> mqtt : ack + reported state
+deactivate dev
+mqtt -> rmq : publish "device.result" {commandId, status:"ACKED"}
+deactivate mqtt
+
+rmq -> res : consume "device.result"
+activate res
+res -> db : UPDATE command SET status='COMPLETED',\nreported_state = …
+res -> rmq : publish "device.state-changed"
+deactivate res
+
+rmq -> ws : consume "device.state-changed"
+ws --> user : WebSocket: {deviceId, state}
+
+alt Устройство не ответило за 10 секунд
+  cmd -> cmd : RetryScheduler: попытка < 3 → повторная публикация
+  cmd -> rmq : publish "device.command" (повтор)
+  note right of cmd
+    После трёх попыток команда получает
+    статус FAILED, а клиент — событие
+    command.failed по WebSocket.
+  end note
+end
+
+@enduml

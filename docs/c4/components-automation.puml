@@ -1,0 +1,36 @@
+@startuml components-automation
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «Сервис сценариев»
+
+Container_Boundary(aut, "Сервис сценариев — NestJS") {
+  Component(api, "RulesController", "NestJS REST, class-validator", "CRUD сценариев, включение, ручной запуск")
+  Component(engine, "RuleEngine", "NestJS", "Сопоставляет событие с триггерами, проверяет условие, строит план действий")
+  Component(scheduler, "Scheduler", "@nestjs/schedule", "Временные триггеры и расписания")
+  Component(consumer, "EventConsumer", "NestJS RMQ transport", "Читает device.state-changed и доменные события")
+  Component(executor, "ActionExecutor", "NestJS HttpService", "Вызывает сервис устройств для команд и сервис push для уведомлений")
+  Component(push, "PushService", "NestJS, FCM SDK", "Отправка push по шаблону и настройкам получателя")
+  Component(repo, "RulesRepository", "TypeORM", "Правила, версии, журнал запусков")
+}
+
+ContainerDb(db, "БД сервиса сценариев", "PostgreSQL", "rules, rule_versions, runs")
+ContainerQueue(rabbit, "RabbitMQ", "AMQP", "device.state-changed")
+Container_Ext(device, "Сервис устройств", "NestJS", "Команды устройствам")
+Container_Ext(gateway, "API Gateway", "NestJS", "Редактор сценариев")
+System_Ext(push_provider, "Push-провайдер", "FCM / APNs", "Доставка уведомлений")
+
+Rel(gateway, api, "Управление сценариями", "HTTP / JSON")
+Rel(api, repo, "Читает и пишет правила", "in-process")
+Rel(rabbit, consumer, "События состояния", "AMQP")
+Rel(consumer, engine, "Событие", "in-process")
+Rel(engine, repo, "Активные правила", "in-process")
+Rel(scheduler, engine, "Запуск по времени", "in-process")
+Rel(engine, executor, "План действий", "in-process")
+Rel(executor, device, "Отправляет команду", "HTTP / JSON")
+Rel(executor, push, "Просит уведомить", "in-process")
+Rel(push, push_provider, "Доставляет push", "HTTPS / REST")
+Rel(engine, repo, "Пишет журнал запуска", "in-process")
+Rel(repo, db, "SQL", "SQL")
+
+LAYOUT_WITH_LEGEND()
+@enduml

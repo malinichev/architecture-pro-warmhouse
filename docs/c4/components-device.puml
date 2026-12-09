@@ -1,0 +1,40 @@
+@startuml components-device
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «Сервис устройств»
+
+Container_Boundary(dev, "Сервис устройств — NestJS") {
+  Component(api, "DevicesController", "NestJS REST, class-validator", "Устройства, каталог моделей, claim-коды, отправка команд")
+  Component(catalog, "CatalogService", "NestJS, JSON Schema", "Модели партнёров и набор возможностей: switch, dim, temperature, lock, camera")
+  Component(claim, "ClaimService", "NestJS", "Подключение по claim-коду из комплекта: проверка кода, привязка к дому и комнате")
+  Component(commands, "CommandsService", "NestJS", "Идемпотентность, desired/reported state, таймауты и повторные попытки")
+  Component(mqtt, "MqttTransport и адаптеры", "NestJS MQTT transport, mqtt.js", "Публикация команд в топики устройств, приём телеметрии, presence; адаптер протокола — отдельный класс")
+  Component(repo, "Репозитории", "TypeORM", "Доступ к models, devices, commands")
+  Component(events, "EventPublisher", "NestJS ClientProxy (RMQ)", "Публикует команды, результаты и события жизненного цикла")
+}
+
+ContainerDb(db, "БД сервиса устройств", "PostgreSQL", "device_models, devices, commands")
+ContainerQueue(rabbit, "RabbitMQ", "AMQP + MQTT-плагин", "Команды, результаты, телеметрия")
+Container_Ext(auth, "Сервис доступа", "NestJS", "Дом и права пользователя")
+System_Ext(devices, "Устройства", "IoT", "Датчики, реле, лампы, ворота")
+Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+
+Rel(gateway, api, "Устройства и команды", "HTTP / JSON")
+Rel(api, claim, "Подключение устройства", "in-process")
+Rel(api, catalog, "Читает модель и capabilities", "in-process")
+Rel(api, commands, "Отправляет команду", "in-process")
+Rel(claim, auth, "Проверяет дом и права", "HTTP / JSON")
+Rel(claim, repo, "Создаёт устройство", "in-process")
+Rel(catalog, repo, "Читает модели", "in-process")
+Rel(commands, catalog, "Сверяет capabilities", "in-process")
+Rel(commands, repo, "Пишет команду и состояние", "in-process")
+Rel(commands, events, "Публикует device.command", "in-process")
+Rel(events, rabbit, "Публикует сообщения", "AMQP")
+Rel(rabbit, mqtt, "Доставляет команду", "AMQP")
+Rel(mqtt, devices, "Публикует команду в топик", "MQTT")
+Rel(devices, mqtt, "Телеметрия и подтверждение", "MQTT")
+Rel(mqtt, rabbit, "Публикует device.result и device.telemetry", "AMQP")
+Rel(repo, db, "SQL", "SQL")
+
+LAYOUT_WITH_LEGEND()
+@enduml

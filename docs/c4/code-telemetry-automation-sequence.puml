@@ -1,0 +1,59 @@
+@startuml code-telemetry-automation-sequence
+!theme plain
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam shadowing false
+
+title C4 Code: телеметрия и срабатывание сценария (NestJS)
+
+participant "Устройство\n(датчик)" as dev
+queue "RabbitMQ\n(MQTT-плагин и AMQP)" as rmq
+participant "MqttTransport\n(сервис устройств)" as mqtt
+participant "TelemetryConsumer\n(сервис телеметрии)" as tel
+database "PostgreSQL" as db
+participant "StatePublisher\n(сервис телеметрии)" as state
+participant "EventConsumer\n(сервис сценариев)" as ev
+participant "RuleEngine\n(сервис сценариев)" as engine
+participant "ActionExecutor\n(сервис сценариев)" as act
+participant "CommandsService\n(сервис устройств)" as cmd
+
+dev -> rmq : MQTT publish home/{household}/{device}/telemetry\n{temp: 17.4, ts: …}
+rmq -> mqtt : MQTT-сообщение
+activate mqtt
+mqtt -> mqtt : Нормализация по capabilities модели
+mqtt -> rmq : publish "device.telemetry"\n{deviceId, capability:"temperature", value:17.4}
+deactivate mqtt
+
+rmq -> tel : consume "device.telemetry"
+activate tel
+tel -> tel : Валидация единиц и времени, дедупликация
+tel -> db : INSERT readings (партиция месяца)
+tel -> state : Свежее значение
+deactivate tel
+activate state
+state -> rmq : publish "device.state-changed"
+deactivate state
+
+rmq -> ev : consume "device.state-changed"
+activate ev
+ev -> engine : Событие
+deactivate ev
+activate engine
+engine -> engine : Найти правила дома по триггеру temperature < 18
+engine -> act : План: включить отопление, отправить push
+deactivate engine
+activate act
+act -> cmd : POST /internal/commands {heating: "on"}
+activate cmd
+cmd --> act : 202 {commandId}
+deactivate cmd
+act -> act : PushService: уведомление владельцу
+deactivate act
+
+note over engine
+  Ключ идемпотентности run:{ruleId}:{eventId}
+  защищает от повторного выполнения:
+  RabbitMQ доставляет at-least-once.
+end note
+
+@enduml

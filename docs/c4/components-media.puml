@@ -1,0 +1,31 @@
+@startuml components-media
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «Сервис камер»
+
+Container_Boundary(med, "Сервис камер — NestJS") {
+  Component(api, "CamerasController", "NestJS REST", "Список камер, снимок по запросу, ссылка на поток, архив")
+  Component(adapter, "CameraAdapter", "RTSP, ffmpeg", "Подключается к камере, забирает кадр или перекодирует поток в HLS")
+  Component(storage, "StorageService", "fs, Node.js stream", "Складывает снимки и фрагменты записи в каталог на диске")
+  Component(repo, "CamerasRepository", "TypeORM", "Камеры, снимки, политика хранения")
+  Component(cleanup, "CleanupJob", "@nestjs/schedule", "Удаляет архив старше срока хранения")
+}
+
+ContainerDb(db, "БД сервиса камер", "PostgreSQL", "cameras, snapshots")
+Container(files, "Файловое хранилище", "Том Docker", "Снимки и фрагменты записи")
+Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+Container_Ext(auth, "Сервис доступа", "NestJS", "Права на камеру")
+System_Ext(camera, "IP-камера", "RTSP", "Источник видеопотока")
+
+Rel(gateway, api, "Снимок, поток, архив", "HTTPS")
+Rel(api, auth, "Проверяет право на камеру", "HTTP / JSON")
+Rel(api, adapter, "Запрашивает кадр или поток", "in-process")
+Rel(adapter, camera, "RTSP-поток", "RTSP")
+Rel(api, storage, "Сохраняет снимок", "in-process")
+Rel(storage, files, "Запись файлов", "fs")
+Rel(api, repo, "Читает и пишет", "in-process")
+Rel(repo, db, "SQL", "SQL")
+Rel(cleanup, repo, "Удаляет устаревшее", "in-process")
+
+LAYOUT_WITH_LEGEND()
+@enduml

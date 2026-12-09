@@ -1,0 +1,35 @@
+@startuml components-api-gateway
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «API Gateway»
+
+Container_Boundary(gw, "API Gateway — NestJS") {
+  Component(guard, "JwtAuthGuard", "NestJS Guard, passport-jwt", "Проверяет access-токен и кладёт userId и householdId в запрос")
+  Component(controllers, "REST-контроллеры", "NestJS, class-validator", "Публичные эндпоинты /v1: дома, устройства, команды, телеметрия, сценарии")
+  Component(realtime, "RealtimeGateway", "NestJS WebSocket, socket.io", "Подписка клиента на события устройства и телеметрию, рассылка обновлений")
+  Component(upstream, "Клиенты сервисов", "NestJS HttpService, axios", "HTTP-вызовы внутренних сервисов, таймауты и повторные попытки")
+  Component(legacy, "Прокси к монолиту", "NestJS, HTTP", "Strangler-фасад: пока функциональность отопления не перенесена, запросы идут в монолит")
+  Component(limits, "ThrottlerGuard", "NestJS throttler", "Ограничение частоты запросов по пользователю и IP")
+}
+
+Container_Ext(auth, "Сервис доступа", "NestJS, REST", "Токен, дома и права")
+Container_Ext(device, "Сервис устройств", "NestJS, REST", "Устройства и команды")
+Container_Ext(telemetry, "Сервис телеметрии", "NestJS, REST", "История и графики")
+Container_Ext(automation, "Сервис сценариев", "NestJS, REST", "Правила автоматизации")
+Container_Ext(media, "Сервис камер", "NestJS", "Снимки и поток")
+System_Ext(legacy_sys, "Legacy-монолит", "Go", "Управление отоплением As-Is")
+
+Rel(guard, controllers, "Пропускает авторизованный запрос", "in-process")
+Rel(limits, controllers, "Ограничивает частоту", "in-process")
+Rel(controllers, upstream, "Вызывает доменные операции", "in-process")
+Rel(controllers, legacy, "Проксирует запросы отопления", "in-process")
+Rel(controllers, realtime, "Публикует обновления клиенту", "in-process")
+Rel(upstream, auth, "Проверка токена и прав", "HTTP / JSON")
+Rel(upstream, device, "Устройства и команды", "HTTP / JSON")
+Rel(upstream, telemetry, "Телеметрия", "HTTP / JSON")
+Rel(upstream, automation, "Сценарии", "HTTP / JSON")
+Rel(upstream, media, "Снимки и поток", "HTTPS")
+Rel(legacy, legacy_sys, "HTTP-вызов", "REST")
+
+LAYOUT_WITH_LEGEND()
+@enduml

@@ -1,0 +1,32 @@
+@startuml components-auth
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+
+title Компоненты контейнера «Сервис доступа»
+
+Container_Boundary(auth, "Сервис доступа — NestJS") {
+  Component(authctrl, "AuthController", "NestJS, class-validator", "Регистрация, вход, refresh и выход")
+  Component(authsvc, "AuthService", "argon2, @nestjs/jwt", "Проверка пароля, выпуск и обновление токенов, отзыв сессии")
+  Component(users, "UsersService", "NestJS", "Профиль пользователя, e-mail, статус")
+  Component(houses, "HousesService", "NestJS", "Дома, комнаты, участники и приглашения")
+  Component(access, "AccessService", "NestJS", "Роли owner и member, проверка права на объект дома")
+  Component(mail, "MailService", "nodemailer", "Письмо-приглашение в дом")
+  Component(repo, "Репозитории", "TypeORM", "Доступ к users, households, rooms, members")
+}
+
+ContainerDb(db, "БД сервиса доступа", "PostgreSQL", "users, households, rooms, members")
+Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+
+Rel(gateway, authctrl, "Вход, регистрация, дома", "HTTP / JSON")
+Rel(authctrl, authsvc, "Делегирует вход и токены", "in-process")
+Rel(authctrl, users, "Профиль", "in-process")
+Rel(authctrl, houses, "Дома и комнаты", "in-process")
+Rel(authctrl, access, "Проверяет права", "in-process")
+Rel(authsvc, users, "Читает пользователя", "in-process")
+Rel(users, repo, "Читает и пишет", "in-process")
+Rel(houses, repo, "Читает и пишет", "in-process")
+Rel(access, repo, "Читает роли", "in-process")
+Rel(repo, db, "SQL", "SQL")
+Rel(houses, mail, "Отправляет приглашение", "in-process")
+
+LAYOUT_WITH_LEGEND()
+@enduml
