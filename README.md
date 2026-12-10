@@ -729,13 +729,499 @@ docker run --rm -v "$PWD/docs/er":/work plantuml/plantuml -tsvg -charset UTF-8 /
 
 # Задание 4. Создание и документирование API
 
+В этом задании спроектированы контракты для ландшафта из Заданий 1–3. Документация лежит в [docs/api](docs/api): клиентский REST-контракт в OpenAPI 3.0 и контракт событий в AsyncAPI 2.6. Ниже — выбранные типы API, обоснование, пять эндпоинтов с форматами запроса и ответа, коды ответов и примеры.
+
 ### 1. Тип API
 
-Укажите, какой тип API вы будете использовать для взаимодействия микросервисов. Объясните своё решение.
+Используются оба типа, потому что в экосистеме два разных характера взаимодействия.
+
+| Взаимодействие | Тип | Почему так |
+| --- | --- | --- |
+| Клиент → API Gateway → сервисы (вход, подключение, команда, история, сценарии) | **REST + OpenAPI 3.0** | Пользователь ждёт ответа: нужно сразу узнать, принята ли команда, найден ли код, сколько точек в ряду. HTTP/JSON — тот же стек, что у монолита, поэтому переход не требует нового клиента |
+| Сервис устройств → RabbitMQ → устройства и сервис телеметрии | **AsyncAPI 2.6 (AMQP + MQTT)** | Устройство может быть offline, а поток показаний нельзя задерживать HTTP-ответом. Команда переживает рестарт, доставка идёт at-least-once с повторами |
+| Сервис телеметрии → RabbitMQ → gateway и сервис сценариев | **AsyncAPI 2.6 (AMQP)** | Свежее значение нужно и в WebSocket, и в правилах; публикатор не должен знать, сколько потребителей и живы ли они |
+| Сервис → своя БД | SQL | База принадлежит одному сервису, контракт — схема БД, а не API |
+
+**Почему не только REST.** Команда устройству не может ждать, пока устройство ответит: оно за NAT, на слабом канале и может быть выключено. Синхронный вызов в этом месте связал бы доступность управления с доступностью каждого устройства. Поэтому REST принимает команду и отвечает `202 Accepted`, а результат доставляется событием.
+
+**Почему не только AsyncAPI.** Пользовательские сценарии требуют немедленного ответа: «код не подошёл», «нет прав на дом», «такая команда не поддерживается моделью». Отправлять это событием — значит усложнять клиент и терять понятные HTTP-коды.
+
+**Почему не gRPC и не GraphQL.** Сервисы пишутся на Go, но клиент — React-приложение и партнёрские интеграции; HTTP/JSON проще отлаживать и он уже используется монолитом. GraphQL дал бы гибкие выборки, но добавил бы слой, который для пяти эндпоинтов не окупается. gRPC выигрывает на высоконагруженных внутренних вызовах, но здесь узкое место — не сериализация, а доставка команд и запись телеметрии, которые уже вынесены в асинхронный контур.
+
+**Версионирование.** Версия в пути (`/v1`), потому что она видна в логах, в конфигурации gateway и в примерах. Ломающее изменение контракта — новый префикс; добавление необязательных полей ломающим не считается.
 
 ### 2. Документация API
 
-Здесь приложите ссылки на документацию API для микросервисов, которые вы спроектировали в первой части проектной работы. Для документирования используйте Swagger/OpenAPI или AsyncAPI.
+| Документ | Формат | Что описывает | Как открыть |
+| --- | --- | --- | --- |
+| [docs/api/openapi.yaml](docs/api/openapi.yaml) | OpenAPI 3.0.3 | Клиентский REST-контракт через API Gateway: 5 эндпоинтов, схемы, коды ответов, примеры | [Swagger Editor](https://editor.swagger.io) — `File → Import file`, либо `npx @redocly/cli preview-docs docs/api/openapi.yaml` |
+| [docs/api/openapi.html](docs/api/openapi.html) | Готовая HTML-страница (Redoc) | Тот же контракт в читаемом виде — открывается в браузере без установки инструментов | Открыть файл в браузере; пересобрать — `npx @redocly/cli build-docs docs/api/openapi.yaml -o docs/api/openapi.html` |
+| [docs/api/asyncapi.yaml](docs/api/asyncapi.yaml) | AsyncAPI 2.6.0 | Очереди RabbitMQ и MQTT-топики: команды, результаты, телеметрия, события состояния | [AsyncAPI Studio](https://studio.asyncapi.com) — `Import`, либо `npx @asyncapi/cli validate docs/api/asyncapi.yaml` |
+
+**Пять эндпоинтов**, которые покрывают все четыре сервиса и ключевые сценарии. Эндпоинты читаются через gateway: клиент не знает, что за ним четыре сервиса.
+
+| № | Метод и путь | Сервис | Сценарий | Успех |
+| --- | --- | --- | --- | --- |
+| 1 | `POST /v1/auth/login` | `auth-service` | Вход и выдача JWT с домами пользователя | `200` |
+| 2 | `POST /v1/households/{householdId}/devices/claim` | `device-service` | Самостоятельное подключение устройства по claim-коду | `201` |
+| 3 | `POST /v1/devices/{deviceId}/commands` | `device-service` | Команда устройству: свет, отопление, ворота, замок | `202` |
+| 4 | `GET /v1/devices/{deviceId}/telemetry` | `telemetry-service` | История показаний и агрегаты для графика | `200` |
+| 5 | `POST /v1/households/{householdId}/rules` | `automation-service` | Создание сценария «если — то» | `201` |
+
+**Почему выбраны именно эти пять.** Они закрывают все четыре сервиса и все бизнес-цели: SaaS-подключение без выезда (2), управление разными типами устройств (3), удалённое наблюдение (4) и программирование системы пользователем (5). Вход (1) нужен, потому что без него остальные вызовы невозможно выполнить. Чтение списка устройств, обновление и удаление сценария, refresh-токены и админские методы в выборку не вошли: они используют те же схемы `Device`, `Rule` и `Problem`, что описаны ниже, и не добавляют новых договорённостей.
+
+**Внутренние вызовы.** В OpenAPI описан только внешний контракт. Вызовы gateway → сервис и сервис сценариев → сервис устройств идут по тем же схемам, но по внутренним путям (`/internal/...`) и с проверенным контекстом в заголовках; наружу они не публикуются.
+
+### 3. Общие соглашения
+
+- **Аутентификация.** `Authorization: Bearer <JWT>`, кроме `POST /auth/login`. Токен живёт 15 минут, содержит `sub` (пользователь) и `hh` (дома с ролями).
+- **Контекст дома.** Gateway проверяет, что `householdId` из пути есть в токене, и передаёт в сервис `X-User-Id` и `X-Household-Id`. Сервис не доверяет идентификаторам из тела запроса.
+- **Трассировка.** `X-Request-Id` принимается от клиента или генерируется gateway; он же возвращается в ответе и попадает в логи всех сервисов.
+- **Идемпотентность.** Для команд обязателен `Idempotency-Key` (UUID). Ключ вместе с `deviceId` образует уникальную пару: повтор возвращает исходный `commandId`, а не создаёт вторую команду. Для создания сценария ключ необязателен.
+- **Ошибки.** Единый формат `application/problem+json` (RFC 7807) с машиночитаемым `code`, человекочитаемым `detail`, `requestId` и, для ошибок валидации, массивом `errors` по полям.
+
+```json
+{
+  "type": "https://docs.warmhouse.ru/errors/device-not-found",
+  "title": "Устройство не найдено",
+  "status": 404,
+  "detail": "Устройство с таким идентификатором не зарегистрировано.",
+  "instance": "/v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands",
+  "code": "DEVICE_NOT_FOUND",
+  "requestId": "5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35"
+}
+```
+
+- **Данные.** Идентификаторы — UUID v4, время — ISO 8601 UTC (`2026-01-15T09:35:10Z`), деньги и точные измерения — числа, а не строки.
+- **Лимиты.** 100 запросов в минуту на пользователя; при превышении — `429`, заголовок `Retry-After` и `X-RateLimit-Remaining` в успешных ответах.
+- **Пагинация.** Курсорная (`limit` + `cursor`), потому что история телеметрии растёт и `offset` на больших периодах деградирует.
+- **Различие `400` и `422`.** `400` — тело или параметры не соответствуют контракту (нет поля, неверный формат). `422` — запрос синтаксически корректен, но операция неприменима: модель не поддерживает capability, период слишком велик для `raw`, cron-выражение неверно.
+
+### 4. Контракты эндпоинтов
+
+Примеры ниже сокращены; полные примеры с заголовками и всеми полями лежат в `examples` внутри [openapi.yaml](docs/api/openapi.yaml).
+
+#### 4.1. Вход — `POST /v1/auth/login`
+
+Единственный эндпоинт без токена. Проверяет пароль по хэшу Argon2id и возвращает пару токенов и профиль с домами.
+
+**Запрос**
+
+```http
+POST /v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "password": "S3cret-pass"
+}
+```
+
+**Ответ `200`**
+
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refreshToken": "9f2c4e1a-6b7d-4f3e-9a21-5c8d0e7b1a44",
+  "tokenType": "Bearer",
+  "expiresIn": 900,
+  "user": {
+    "id": "7c1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8",
+    "email": "owner@example.com",
+    "displayName": "Анна Петрова",
+    "locale": "ru-RU",
+    "households": [
+      {
+        "id": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+        "name": "Дом в Сосновке",
+        "role": "owner"
+      }
+    ]
+  }
+}
+```
+
+| Код | Когда |
+| --- | --- |
+| `200` | Пароль верный, токены выданы |
+| `400` | Нет `email` или `password`, неверный формат e-mail |
+| `401` | Неверный e-mail или пароль (`INVALID_CREDENTIALS`) |
+| `423` | Учётная запись заблокирована (`ACCOUNT_BLOCKED`) |
+| `429` | Превышен лимит попыток входа |
+| `500` | Внутренняя ошибка |
+
+#### 4.2. Подключение устройства — `POST /v1/households/{householdId}/devices/claim`
+
+Ключевой сценарий SaaS: пользователь вводит код из комплекта, сервис устройств проверяет код и модель, создаёт устройство в доме и активирует его. Выезд специалиста не нужен.
+
+**Запрос**
+
+```http
+POST /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{
+  "claimCode": "WH-7K3M-9QZ2",
+  "roomId": "2f6d8a41-9c3b-4e5f-8a7d-1b2c3d4e5f60",
+  "name": "Реле отопления в гостиной"
+}
+```
+
+`roomId` и `name` необязательны: устройство можно распределить по комнатам позже, а имя по умолчанию берётся из названия модели.
+
+**Ответ `201`** — созданное устройство и подтверждение активации кода:
+
+```json
+{
+  "device": {
+    "id": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+    "householdId": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+    "roomId": "2f6d8a41-9c3b-4e5f-8a7d-1b2c3d4e5f60",
+    "model": {
+      "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "vendor": "PartnerTech",
+      "modelCode": "PT-RELAY-2",
+      "name": "Реле отопления PartnerTech 2 канала",
+      "protocol": "mqtt",
+      "capabilities": ["switch"],
+      "kitSku": "KIT-HEAT-01",
+      "isActive": true
+    },
+    "serialNumber": "PT-RELAY-2-004821",
+    "name": "Реле отопления в гостиной",
+    "status": "active",
+    "state": {
+      "desired": { "switch": "off" },
+      "reported": { "switch": "off" },
+      "updatedAt": "2026-01-15T09:31:02Z"
+    },
+    "firmwareVersion": "1.4.2",
+    "online": true,
+    "lastSeenAt": "2026-01-15T09:31:02Z",
+    "createdAt": "2026-01-15T09:31:02Z",
+    "updatedAt": "2026-01-15T09:31:02Z"
+  },
+  "claim": {
+    "code": "WH-7K3M-9QZ2",
+    "activatedAt": "2026-01-15T09:31:02Z"
+  }
+}
+```
+
+| Код | Когда |
+| --- | --- |
+| `201` | Устройство создано и активировано; в `Location` — ссылка на устройство |
+| `400` | Код не соответствует формату `XX-XXXX-XXXX` |
+| `401` | Нет или истёк токен |
+| `403` | Пользователь не участник дома (`HOUSEHOLD_FORBIDDEN`) |
+| `404` | Кода нет в каталоге (`CLAIM_CODE_NOT_FOUND`) |
+| `409` | Код уже активирован (`CLAIM_CODE_USED`) |
+| `410` | Срок действия кода истёк или код отозван (`CLAIM_CODE_EXPIRED`) |
+| `422` | Модель снята с продажи, комната из другого дома (`MODEL_INACTIVE`) |
+| `429` | Превышен лимит |
+| `500` | Внутренняя ошибка |
+
+**Почему `409`, а не `400`.** Запрос корректен, конфликт — в состоянии ресурса: код существует, но уже использован. Такой ответ клиент может показать как «этот код уже активирован» и не предлагать повторять ввод.
+
+#### 4.3. Команда устройству — `POST /v1/devices/{deviceId}/commands`
+
+Принимает команду, проверяет capability модели, пишет команду в журнал и публикует её в `device.command`. Ответ возвращается сразу, доставка на устройство идёт асинхронно.
+
+**Запрос**
+
+```http
+POST /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+Authorization: Bearer <JWT>
+Idempotency-Key: 7f3c1a90-2b4d-4e6f-8a1c-3d5e7f9a1b2c
+X-Request-Id: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+Content-Type: application/json
+
+{
+  "capability": "switch",
+  "value": "on",
+  "ttlSeconds": 10
+}
+```
+
+`value` зависит от capability: `switch` — `"on"`/`"off"`, `dim` — число 0–100, `temperature` — число, `lock` — `"locked"`/`"unlocked"`. В OpenAPI это `oneOf` из строки, числа, boolean и объекта.
+
+**Ответ `202`**
+
+```json
+{
+  "commandId": "4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09",
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "status": "ACCEPTED",
+  "acceptedAt": "2026-01-15T09:35:10Z",
+  "deadlineAt": "2026-01-15T09:35:40Z"
+}
+```
+
+`202` означает «принято в обработку», а не «выполнено». Дальше команда проходит `ACCEPTED → DISPATCHED → ACKED → COMPLETED` или `FAILED`; изменения состояния приходят событием `device.state-changed` (раздел 5) и в WebSocket клиента. `deadlineAt` — момент, после которого команда не отправляется повторно.
+
+| Код | Когда |
+| --- | --- |
+| `202` | Команда записана и опубликована в очередь |
+| `400` | Нет `capability` или `value`, `ttlSeconds` вне 1–60 |
+| `401` | Нет или истёк токен |
+| `403` | Устройство принадлежит другому дому (`FORBIDDEN`) |
+| `404` | Устройства нет (`DEVICE_NOT_FOUND`) |
+| `409` | Тот же `Idempotency-Key` с другим телом (`IDEMPOTENCY_CONFLICT`) или устройство не в сети (`DEVICE_OFFLINE`) |
+| `422` | Модель не поддерживает capability (`CAPABILITY_NOT_SUPPORTED`) |
+| `429` | Превышен лимит |
+| `500` | Внутренняя ошибка |
+| `503` | Очередь команд недоступна (`QUEUE_UNAVAILABLE`); клиент повторяет с тем же ключом |
+
+#### 4.4. История телеметрии — `GET /v1/devices/{deviceId}/telemetry`
+
+Возвращает ряд показаний за период. `interval=raw` отдаёт исходные точки, `hour`/`day`/`month` — агрегаты из `daily_stats`.
+
+**Запрос**
+
+```http
+GET /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/telemetry?metric=temperature&from=2026-01-14T00:00:00Z&to=2026-01-15T00:00:00Z&interval=hour&limit=500
+Authorization: Bearer <JWT>
+```
+
+| Параметр | Обязателен | Описание |
+| --- | --- | --- |
+| `metric` | нет | Метрика, по умолчанию `temperature`. Не enum: новый датчик не должен требовать изменения контракта |
+| `from`, `to` | нет | Период; по умолчанию — последние сутки |
+| `interval` | нет | `raw` / `hour` / `day` / `month`, по умолчанию `hour` |
+| `limit`, `cursor` | нет | Размер страницы (1–2000) и курсор следующей |
+
+**Ответ `200`**
+
+```json
+{
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "metric": "temperature",
+  "unit": "°C",
+  "from": "2026-01-14T00:00:00Z",
+  "to": "2026-01-15T00:00:00Z",
+  "interval": "hour",
+  "points": [
+    { "timestamp": "2026-01-14T00:00:00Z", "value": 19.2, "min": 18.9, "max": 19.4, "avg": 19.2 },
+    { "timestamp": "2026-01-14T01:00:00Z", "value": 19.0, "min": 18.7, "max": 19.1, "avg": 18.9 }
+  ],
+  "nextCursor": null
+}
+```
+
+| Код | Когда |
+| --- | --- |
+| `200` | Ряд построен; `nextCursor: null` — страниц больше нет |
+| `400` | Некорректные даты, `interval` или `limit` |
+| `401` | Нет или истёк токен |
+| `403` | Устройство другого дома |
+| `404` | Устройства нет |
+| `422` | Период слишком велик для выбранного `interval` (`RANGE_TOO_LARGE`) |
+| `429` | Превышен лимит |
+| `500` | Внутренняя ошибка |
+
+**Ограничения периода** защищают партиционированную таблицу от тяжёлых сканирований: `raw` — до 7 суток, `hour` — до 90, `day` и `month` — до 2 лет. Нарушение — `422`, потому что запрос корректен, но объём данных недопустим.
+
+#### 4.5. Создание сценария — `POST /v1/households/{householdId}/rules`
+
+Создаёт правило «если — то»: триггер (расписание или изменение состояния), необязательное условие и список действий. Сервис сценариев проверяет через сервис устройств, что устройства принадлежат дому и поддерживают нужные capabilities.
+
+**Запрос**
+
+```http
+POST /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/rules
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{
+  "name": "Обогрев при похолодании",
+  "enabled": true,
+  "trigger": {
+    "type": "state-changed",
+    "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+    "capability": "temperature"
+  },
+  "condition": {
+    "metric": "temperature",
+    "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+    "operator": "lt",
+    "value": 18,
+    "forSeconds": 600
+  },
+  "actions": [
+    {
+      "type": "command",
+      "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+      "capability": "switch",
+      "value": "on"
+    },
+    {
+      "type": "push",
+      "template": "heating-on",
+      "recipients": ["owner"]
+    }
+  ]
+}
+```
+
+Триггер и действие различаются полем `type` (`schedule` / `state-changed`, `command` / `push`), в OpenAPI это `oneOf` с `discriminator` — новый тип действия добавляется новой схемой, не ломая существующие.
+
+**Ответ `201`**
+
+```json
+{
+  "id": "6b5a4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d",
+  "householdId": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+  "name": "Обогрев при похолодании",
+  "enabled": true,
+  "trigger": {
+    "type": "state-changed",
+    "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+    "capability": "temperature"
+  },
+  "condition": {
+    "metric": "temperature",
+    "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+    "operator": "lt",
+    "value": 18,
+    "forSeconds": 600
+  },
+  "actions": [
+    {
+      "type": "command",
+      "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+      "capability": "switch",
+      "value": "on"
+    },
+    {
+      "type": "push",
+      "template": "heating-on",
+      "recipients": ["owner"]
+    }
+  ],
+  "version": 1,
+  "createdBy": "7c1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8",
+  "createdAt": "2026-01-15T09:40:00Z",
+  "updatedAt": "2026-01-15T09:40:00Z"
+}
+```
+
+| Код | Когда |
+| --- | --- |
+| `201` | Сценарий создан, версия `1` |
+| `400` | Нет `name`, `trigger` или `actions`, тело не по схеме |
+| `401` | Нет или истёк токен |
+| `403` | Нет прав на дом |
+| `404` | Устройство из триггера или действий не принадлежит дому (`DEVICE_NOT_FOUND`) |
+| `422` | Некорректный cron, пустой список действий, capability не поддерживается (`INVALID_RULE`) |
+| `429` | Превышен лимит |
+| `500` | Внутренняя ошибка |
+
+### 5. Асинхронные контракты
+
+Полное описание — в [asyncapi.yaml](docs/api/asyncapi.yaml). Сообщения неизменяемы, у каждого есть `messageId` (идентификатор публикации) и `correlationId` (бизнес-операция).
+
+| Канал | Тип | Публикует | Читает | Сообщение |
+| --- | --- | --- | --- | --- |
+| `device.command` | очередь AMQP, ключ — `deviceId` | `CommandsService` | `MqttTransport` | `DeviceCommand` |
+| `device.result` | очередь AMQP | `MqttTransport` | `ResultsConsumer` | `DeviceResult` |
+| `device.telemetry` | очередь AMQP | `MqttTransport` | `TelemetryConsumer` | `DeviceTelemetry` |
+| `device.state-changed` | fanout-exchange AMQP | `StatePublisher` (телеметрия) | gateway (WebSocket) и `EventConsumer` (сценарии) | `DeviceStateChanged` |
+| `home/{householdId}/{deviceId}/cmd` | MQTT-топик | `MqttTransport` | устройство | `DeviceCommand` |
+| `home/{householdId}/{deviceId}/state` | MQTT-топик | устройство | `MqttTransport` | `DeviceStateReport` |
+
+**Команда** (`device.command` → MQTT):
+
+```json
+{
+  "commandId": "4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09",
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "householdId": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+  "capability": "switch",
+  "value": "on",
+  "deadline": "2026-01-15T09:35:40Z",
+  "attempts": 1
+}
+```
+
+**Результат** (`device.result`) связывается с командой через `correlationId = commandId`:
+
+```json
+{
+  "commandId": "4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09",
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "status": "ACKED",
+  "reportedState": { "switch": "on" },
+  "completedAt": "2026-01-15T09:35:12Z"
+}
+```
+
+**Показание** (`device.telemetry`):
+
+```json
+{
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "householdId": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+  "metric": "temperature",
+  "value": 17.4,
+  "unit": "°C",
+  "recordedAt": "2026-01-15T09:34:58Z"
+}
+```
+
+**Изменение состояния** (`device.state-changed`) — его получают и WebSocket, и правила:
+
+```json
+{
+  "deviceId": "9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d",
+  "householdId": "b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d",
+  "capability": "temperature",
+  "state": {
+    "desired": { "temperature": 22 },
+    "reported": { "temperature": 17.4 }
+  },
+  "changedAt": "2026-01-15T09:34:58Z",
+  "source": "device"
+}
+```
+
+**Договорённости асинхронного контура.**
+
+- **At-least-once и идемпотентность.** Повторная доставка не создаёт вторую команду (`UNIQUE (device_id, request_id)`), не дублирует показание (`UNIQUE (device_id, metric, recorded_at)`) и не выполняет сценарий дважды (`UNIQUE (idempotency_key)`).
+- **Порядок.** Ключ маршрутизации `deviceId`: команды одного устройства попадают в одного потребителя, поэтому порядок не теряется.
+- **Повторы и DLQ.** Команда повторяется не больше трёх раз до `deadline`; после — `FAILED` и событие в WebSocket. «Застрявшие» сообщения уходят в DLQ.
+- **Совместимость.** Новое необязательное поле — совместимое изменение; удаление или смена смысла поля — новая версия канала (`device.command.v2`).
+- **Изоляция устройств.** ACL MQTT разрешает устройству только его топик `home/{householdId}/{deviceId}/#`, поэтому чужую телеметрию оно не увидит.
+
+### 6. Проверка и соответствие заданию
+
+Контракты проверены валидаторами:
+
+```bash
+npx @redocly/cli lint docs/api/openapi.yaml        # 0 ошибок
+npx @asyncapi/cli validate docs/api/asyncapi.yaml  # 0 ошибок
+```
+
+| Требование задания | Где закрыто |
+| --- | --- |
+| Выбрать и обосновать типы API | Раздел 1: REST для синхронных сценариев, AsyncAPI для команд и событий |
+| Спроектировать 4–5 эндпоинтов | Раздел 2: пять эндпоинтов на все четыре сервиса |
+| Методы, форматы данных, контракты | Раздел 4 и `paths` в OpenAPI |
+| Формат запроса и ответа | Разделы 4.1–4.5, схемы в `components.schemas` |
+| Коды ответов для разных ситуаций | Таблицы кодов у каждого эндпоинта, `responses` в OpenAPI |
+| Примеры запросов и ответов | Блок `examples` в OpenAPI и примеры в разделах 4–5 |
+| Интерактивная документация | `openapi.yaml` открывается в Swagger Editor, `asyncapi.yaml` — в AsyncAPI Studio |
+| Асинхронное взаимодействие | Раздел 5 и `asyncapi.yaml`: 3 очереди и 1 exchange AMQP, 2 MQTT-топика |
+
+**Что сознательно не вошло.** Refresh-токены, CRUD устройств и сценариев, админские методы поддержки, WebSocket-контракт и биллинг. Они не добавляют новых типов взаимодействия: используют те же схемы, коды ошибок и договорённости об идемпотентности.
+
+### 7. Исходники
+
+- [docs/api/openapi.yaml](docs/api/openapi.yaml) — OpenAPI 3.0.3, пять REST-эндпоинтов, 29 схем, примеры и коды ошибок.
+- [docs/api/openapi.html](docs/api/openapi.html) — тот же контракт, собранный в одностраничную документацию Redoc.
+- [docs/api/asyncapi.yaml](docs/api/asyncapi.yaml) — AsyncAPI 2.6.0, очереди RabbitMQ, MQTT-топики устройств, сообщения и примеры.
+
+Оба файла самодостаточны: внешних `$ref` нет, поэтому их можно открыть в Swagger Editor и AsyncAPI Studio без дополнительных файлов.
 
 # Задание 5. Работа с docker и docker-compose
 
