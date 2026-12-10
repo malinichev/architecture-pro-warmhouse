@@ -4,7 +4,7 @@
 title Компоненты контейнера «Сервис устройств»
 
 Container_Boundary(dev, "Сервис устройств — Go") {
-  Component(api, "DevicesHandler", "chi, net/http, go-playground/validator", "Устройства, каталог моделей, claim-коды, отправка команд")
+  Component(api, "DevicesHandler", "chi, net/http, go-playground/validator", "Устройства, каталог моделей, claim-коды, отправка команд, ссылка на поток камеры")
   Component(catalog, "CatalogService", "Go, JSON Schema", "Модели партнёров и набор возможностей: switch, dim, temperature, lock, camera")
   Component(claim, "ClaimService", "Go", "Подключение по claim-коду из комплекта: проверка кода, привязка к дому и комнате")
   Component(commands, "CommandsService", "Go", "Идемпотентность, desired/reported state, таймауты и повторные попытки")

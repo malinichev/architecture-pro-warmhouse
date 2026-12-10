@@ -16,14 +16,13 @@ Container(gateway, "API Gateway", "Go, chi, REST + WebSocket", "Единая т�
 
 Container_Boundary(services, "Микросервисы (Go 1.22)") {
   Container(auth, "Сервис доступа", "Go, REST", "Пользователи, вход и JWT, дома, комнаты, роли")
-  Container(device, "Сервис устройств", "Go, REST + MQTT", "Каталог моделей, реестр устройств, claim-коды, команды, адаптеры протоколов")
+  Container(device, "Сервис устройств", "Go, REST + MQTT", "Каталог моделей, реестр устройств (включая камеры), claim-коды, команды, адаптеры протоколов")
   Container(telemetry, "Сервис телеметрии", "Go, REST", "Приём и история показаний, агрегаты")
   Container(automation, "Сервис сценариев", "Go", "Правила «если — то», расписания, push-уведомления")
-  Container(media, "Сервис камер", "Go", "Снимки и поток с камер, архив на диске")
 }
 
 ContainerQueue(rabbit, "RabbitMQ", "AMQP + MQTT-плагин", "Очереди команд, телеметрии и событий; MQTT-транспорт для устройств")
-ContainerDb(postgres, "PostgreSQL", "один кластер, отдельная БД на сервис", "auth, device, telemetry, automation, media")
+ContainerDb(postgres, "PostgreSQL", "один кластер, отдельная БД на сервис", "auth, device, telemetry, automation")
 
 Rel(owner, web, "Пользуется личным кабинетом", "HTTPS")
 Rel(support, web, "Работает с обращениями", "HTTPS")
@@ -34,20 +33,18 @@ Rel(gateway, auth, "Проверка токена, дома и права", "HTT
 Rel(gateway, device, "Устройства и команды", "HTTP / JSON")
 Rel(gateway, telemetry, "История и графики", "HTTP / JSON")
 Rel(gateway, automation, "Сценарии", "HTTP / JSON")
-Rel(gateway, media, "Снимки и поток", "HTTPS")
 
 Rel(auth, postgres, "Читает и пишет", "SQL")
 Rel(device, postgres, "Читает и пишет", "SQL")
 Rel(telemetry, postgres, "Читает и пишет", "SQL")
 Rel(automation, postgres, "Читает и пишет", "SQL")
-Rel(media, postgres, "Хранит метаданные", "SQL")
 
 Rel(device, rabbit, "Обменивается командами, результатами и телеметрией", "AMQP")
 Rel(telemetry, rabbit, "Читает телеметрию, публикует состояние", "AMQP")
 Rel(automation, rabbit, "Читает события состояния устройств", "AMQP")
 Rel(rabbit, devices, "Доставляет команды и принимает телеметрию", "MQTT")
-Rel(media, devices, "Снимки и поток с камер", "RTSP")
 Rel(automation, device, "Отправляет команды по сценарию", "HTTP / JSON")
+Rel(web, devices, "Смотрит поток камеры по ссылке из сервиса устройств", "HLS / WebRTC")
 Rel(automation, push, "Отправляет push", "HTTPS / REST")
 
 LAYOUT_WITH_LEGEND()

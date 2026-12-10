@@ -15,7 +15,6 @@ Container_Ext(auth, "Сервис доступа", "Go, REST", "Токен, до
 Container_Ext(device, "Сервис устройств", "Go, REST", "Устройства и команды")
 Container_Ext(telemetry, "Сервис телеметрии", "Go, REST", "История и графики")
 Container_Ext(automation, "Сервис сценариев", "Go, REST", "Правила автоматизации")
-Container_Ext(media, "Сервис камер", "Go", "Снимки и поток")
 
 Rel(guard, controllers, "Пропускает авторизованный запрос", "in-process")
 Rel(limits, controllers, "Ограничивает частоту", "in-process")
@@ -25,7 +24,6 @@ Rel(upstream, auth, "Проверка токена и прав", "HTTP / JSON")
 Rel(upstream, device, "Устройства и команды", "HTTP / JSON")
 Rel(upstream, telemetry, "Телеметрия", "HTTP / JSON")
 Rel(upstream, automation, "Сценарии", "HTTP / JSON")
-Rel(upstream, media, "Снимки и поток", "HTTPS")
 
 LAYOUT_WITH_LEGEND()
 @enduml
