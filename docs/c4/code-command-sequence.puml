@@ -4,7 +4,7 @@ skinparam sequenceMessageAlign center
 skinparam responseMessageBelowArrow true
 skinparam shadowing false
 
-title C4 Code: выполнение команды управления устройством (NestJS)
+title C4 Code: выполнение команды управления устройством (Go)
 
 actor "Владелец\n(веб-приложение)" as user
 participant "API Gateway" as gw
@@ -15,11 +15,11 @@ queue "RabbitMQ\n(AMQP)" as rmq
 participant "MqttTransport\n(сервис устройств)" as mqtt
 participant "Устройство" as dev
 participant "ResultsConsumer\n(сервис устройств)" as res
-participant "RealtimeGateway\n(API Gateway)" as ws
+participant "WSHub\n(API Gateway)" as ws
 
 user -> gw : POST /v1/devices/{id}/commands\nIdempotency-Key: 7f3c…\n{capability:"switch", value:"on"}
 activate gw
-gw -> gw : JwtAuthGuard: проверка токена и householdId
+gw -> gw : JWTMiddleware: проверка токена и householdId
 gw -> cmd : POST /internal/commands
 activate cmd
 cmd -> cat : getCapabilities(deviceId)
@@ -56,7 +56,7 @@ rmq -> ws : consume "device.state-changed"
 ws --> user : WebSocket: {deviceId, state}
 
 alt Устройство не ответило за 10 секунд
-  cmd -> cmd : RetryScheduler: попытка < 3 → повторная публикация
+  cmd -> cmd : RetryWorker: попытка < 3 → повторная публикация
   cmd -> rmq : publish "device.command" (повтор)
   note right of cmd
     После трёх попыток команда получает

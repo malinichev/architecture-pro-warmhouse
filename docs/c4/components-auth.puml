@@ -3,18 +3,18 @@
 
 title Компоненты контейнера «Сервис доступа»
 
-Container_Boundary(auth, "Сервис доступа — NestJS") {
-  Component(authctrl, "AuthController", "NestJS, class-validator", "Регистрация, вход, refresh и выход")
+Container_Boundary(auth, "Сервис доступа — Go") {
+  Component(authctrl, "AuthHandler", "net/http, go-playground/validator", "Регистрация, вход, refresh и выход")
   Component(authsvc, "AuthService", "argon2, @nestjs/jwt", "Проверка пароля, выпуск и обновление токенов, отзыв сессии")
-  Component(users, "UsersService", "NestJS", "Профиль пользователя, e-mail, статус")
-  Component(houses, "HousesService", "NestJS", "Дома, комнаты, участники и приглашения")
-  Component(access, "AccessService", "NestJS", "Роли owner и member, проверка права на объект дома")
-  Component(mail, "MailService", "nodemailer", "Письмо-приглашение в дом")
-  Component(repo, "Репозитории", "TypeORM", "Доступ к users, households, rooms, members")
+  Component(users, "UsersService", "Go", "Профиль пользователя, e-mail, статус")
+  Component(houses, "HousesService", "Go", "Дома, комнаты, участники и приглашения")
+  Component(access, "AccessService", "Go", "Роли owner и member, проверка права на объект дома")
+  Component(mail, "MailService", "net/smtp", "Письмо-приглашение в дом")
+  Component(repo, "Репозитории", "pgx", "Доступ к users, households, rooms, members")
 }
 
 ContainerDb(db, "БД сервиса доступа", "PostgreSQL", "users, households, rooms, members")
-Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+Container_Ext(gateway, "API Gateway", "Go", "Клиентские запросы")
 
 Rel(gateway, authctrl, "Вход, регистрация, дома", "HTTP / JSON")
 Rel(authctrl, authsvc, "Делегирует вход и токены", "in-process")

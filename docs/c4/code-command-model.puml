@@ -3,10 +3,10 @@
 skinparam classAttributeIconSize 0
 skinparam shadowing false
 
-title C4 Code: модель команды в сервисе устройств (TypeScript)
+title C4 Code: модель команды в сервисе устройств (Go)
 
-package "src/devices/domain" as domain {
-  enum CommandStatus {
+package "internal/device/domain" as domain {
+  enum CommandStatus <<string>> {
     ACCEPTED
     DISPATCHED
     ACKED
@@ -14,83 +14,88 @@ package "src/devices/domain" as domain {
     FAILED
   }
 
-  class Command <<entity>> {
-    - id: CommandId
-    - deviceId: string
-    - householdId: string
-    - capability: string
-    - value: unknown
-    - requestId: string
-    - status: CommandStatus
-    - attempts: number
-    - deadline: Date
-    + accept(now: Date): void
-    + markDispatched(now: Date): void
-    + applyResult(state: DeviceState): void
-    + canRetry(now: Date): boolean
+  class Command <<struct>> {
+    - ID CommandID
+    - DeviceID string
+    - HouseholdID string
+    - Capability string
+    - Value any
+    - RequestID string
+    - Status CommandStatus
+    - Attempts int
+    - Deadline time.Time
+    - CreatedAt time.Time
+    + Accept(now time.Time) error
+    + MarkDispatched(now time.Time) error
+    + ApplyResult(state DeviceState) error
+    + CanRetry(now time.Time) bool
   }
 
-  class DeviceState <<entity>> {
-    - deviceId: string
-    - desired: Record<string, unknown>
-    - reported: Record<string, unknown>
-    - updatedAt: Date
-    + reconcile(reported: Record<string, unknown>): boolean
-    + isInSync(): boolean
+  class DeviceState <<struct>> {
+    - DeviceID string
+    - Desired map[string]any
+    - Reported map[string]any
+    - UpdatedAt time.Time
+    + Reconcile(reported map[string]any) bool
+    + IsInSync() bool
+  }
+
+  class CommandID <<value object>> {
+    + Value string
   }
 }
 
-package "src/devices/application" as app {
-  class CommandsService {
-    - commands: CommandRepository
-    - idempotency: IdempotencyStore
-    - catalog: CatalogService
-    - publisher: CommandPublisher
-    - clock: Clock
-    + send(dto: SendCommandDto): Promise<CommandId>
-    + onResult(event: CommandResultEvent): Promise<void>
+package "internal/device/app" as app {
+  class CommandsService <<use case>> {
+    - commands CommandRepository
+    - idempotency IdempotencyStore
+    - catalog CatalogService
+    - publisher CommandPublisher
+    - clock Clock
+    + Send(ctx context.Context, req SendCommandRequest) (CommandID, error)
+    + OnResult(ctx context.Context, evt CommandResultEvent) error
   }
 
-  interface CommandRepository {
-    + save(command: Command): Promise<void>
-    + findById(id: CommandId): Promise<Command | null>
-    + findExpired(now: Date): Promise<Command[]>
-    + saveState(state: DeviceState): Promise<void>
+  interface CommandRepository <<port>> {
+    + Save(ctx context.Context, c Command) error
+    + FindByID(ctx context.Context, id CommandID) (Command, error)
+    + FindExpired(ctx context.Context, now time.Time) ([]Command, error)
+    + SaveState(ctx context.Context, s DeviceState) error
   }
 
-  interface IdempotencyStore {
-    + acquire(key: string): Promise<boolean>
+  interface IdempotencyStore <<port>> {
+    + Acquire(ctx context.Context, key string) (bool, error)
   }
 
-  interface CommandPublisher {
-    + publish(command: Command): Promise<void>
+  interface CommandPublisher <<port>> {
+    + Publish(ctx context.Context, c Command) error
   }
 
-  interface Clock {
-    + now(): Date
+  interface Clock <<port>> {
+    + Now() time.Time
   }
 
   class CatalogService <<application service>> {
-    + getCapabilities(deviceId: string): Promise<Capabilities>
+    + GetCapabilities(ctx context.Context, deviceID string) (Capabilities, error)
   }
 }
 
-package "src/devices/infrastructure" as infra {
-  class TypeOrmCommandRepository
+package "internal/device/adapters" as adapters {
+  class PostgresCommandRepository
   class PostgresIdempotencyStore
-  class RmqCommandPublisher
+  class AMQPCommandPublisher
   class SystemClock
 }
 
-package "src/devices/api" as api {
-  class DevicesController <<REST>>
-  class ResultsConsumer <<RMQ consumer>>
-  class RetryScheduler <<cron>>
-  class SendCommandDto <<DTO>>
+package "internal/device/api" as api {
+  class DevicesHandler <<HTTP>>
+  class ResultsConsumer <<AMQP consumer>>
+  class RetryWorker <<cron>>
+  class SendCommandRequest <<struct>>
 }
 
-DevicesController ..> CommandsService : вызывает
-DevicesController ..> SendCommandDto
+DevicesHandler ..> CommandsService : вызывает
+DevicesHandler ..> SendCommandRequest
 CommandsService ..> Command : создаёт
 CommandsService --> CommandRepository
 CommandsService --> IdempotencyStore
@@ -99,12 +104,12 @@ CommandsService --> CatalogService
 CommandsService --> Clock
 Command --> CommandStatus
 Command --> DeviceState
-ResultsConsumer ..> CommandsService : onResult
-RetryScheduler ..> CommandRepository : findExpired
-RetryScheduler ..> CommandsService : повтор
-TypeOrmCommandRepository ..|> CommandRepository
+ResultsConsumer ..> CommandsService : OnResult
+RetryWorker ..> CommandRepository : FindExpired
+RetryWorker ..> CommandsService : повтор
+PostgresCommandRepository ..|> CommandRepository
 PostgresIdempotencyStore ..|> IdempotencyStore
-RmqCommandPublisher ..|> CommandPublisher
+AMQPCommandPublisher ..|> CommandPublisher
 SystemClock ..|> Clock
 
 note bottom of Command

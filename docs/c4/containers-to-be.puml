@@ -13,14 +13,14 @@ System_Ext(push, "Push-провайдер", "FCM / APNs для уведомле�
 
 Container(web, "Веб-приложение", "React, TypeScript", "Личный кабинет владельца и админка поддержки")
 
-Container(gateway, "API Gateway", "NestJS", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, прокси к монолиту")
+Container(gateway, "API Gateway", "Go, chi, REST + WebSocket", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, прокси к монолиту")
 
-Container_Boundary(services, "Микросервисы (Node.js, TypeScript, NestJS)") {
-  Container(auth, "Сервис доступа", "NestJS, REST", "Пользователи, вход и JWT, дома, комнаты, роли")
-  Container(device, "Сервис устройств", "NestJS, REST + MQTT", "Каталог моделей, реестр устройств, claim-коды, команды, адаптеры протоколов")
-  Container(telemetry, "Сервис телеметрии", "NestJS, REST", "Приём и история показаний, агрегаты")
-  Container(automation, "Сервис сценариев", "NestJS", "Правила «если — то», расписания, push-уведомления")
-  Container(media, "Сервис камер", "NestJS", "Снимки и поток с камер, архив на диске")
+Container_Boundary(services, "Микросервисы (Go 1.22)") {
+  Container(auth, "Сервис доступа", "Go, REST", "Пользователи, вход и JWT, дома, комнаты, роли")
+  Container(device, "Сервис устройств", "Go, REST + MQTT", "Каталог моделей, реестр устройств, claim-коды, команды, адаптеры протоколов")
+  Container(telemetry, "Сервис телеметрии", "Go, REST", "Приём и история показаний, агрегаты")
+  Container(automation, "Сервис сценариев", "Go", "Правила «если — то», расписания, push-уведомления")
+  Container(media, "Сервис камер", "Go", "Снимки и поток с камер, архив на диске")
 }
 
 ContainerQueue(rabbit, "RabbitMQ", "AMQP + MQTT-плагин", "Очереди команд, телеметрии и событий; MQTT-транспорт для устройств")

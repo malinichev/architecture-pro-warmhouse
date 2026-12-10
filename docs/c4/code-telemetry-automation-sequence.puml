@@ -4,7 +4,7 @@ skinparam sequenceMessageAlign center
 skinparam responseMessageBelowArrow true
 skinparam shadowing false
 
-title C4 Code: телеметрия и срабатывание сценария (NestJS)
+title C4 Code: телеметрия и срабатывание сценария (Go)
 
 participant "Устройство\n(датчик)" as dev
 queue "RabbitMQ\n(MQTT-плагин и AMQP)" as rmq

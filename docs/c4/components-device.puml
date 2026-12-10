@@ -3,21 +3,21 @@
 
 title Компоненты контейнера «Сервис устройств»
 
-Container_Boundary(dev, "Сервис устройств — NestJS") {
-  Component(api, "DevicesController", "NestJS REST, class-validator", "Устройства, каталог моделей, claim-коды, отправка команд")
-  Component(catalog, "CatalogService", "NestJS, JSON Schema", "Модели партнёров и набор возможностей: switch, dim, temperature, lock, camera")
-  Component(claim, "ClaimService", "NestJS", "Подключение по claim-коду из комплекта: проверка кода, привязка к дому и комнате")
-  Component(commands, "CommandsService", "NestJS", "Идемпотентность, desired/reported state, таймауты и повторные попытки")
-  Component(mqtt, "MqttTransport и адаптеры", "NestJS MQTT transport, mqtt.js", "Публикация команд в топики устройств, приём телеметрии, presence; адаптер протокола — отдельный класс")
-  Component(repo, "Репозитории", "TypeORM", "Доступ к models, devices, commands")
-  Component(events, "EventPublisher", "NestJS ClientProxy (RMQ)", "Публикует команды, результаты и события жизненного цикла")
+Container_Boundary(dev, "Сервис устройств — Go") {
+  Component(api, "DevicesHandler", "chi, net/http, go-playground/validator", "Устройства, каталог моделей, claim-коды, отправка команд")
+  Component(catalog, "CatalogService", "Go, JSON Schema", "Модели партнёров и набор возможностей: switch, dim, temperature, lock, camera")
+  Component(claim, "ClaimService", "Go", "Подключение по claim-коду из комплекта: проверка кода, привязка к дому и комнате")
+  Component(commands, "CommandsService", "Go", "Идемпотентность, desired/reported state, таймауты и повторные попытки")
+  Component(mqtt, "MqttTransport и адаптеры", "paho.mqtt.golang", "Публикация команд в топики устройств, приём телеметрии, presence; адаптер протокола — отдельная реализация интерфейса")
+  Component(repo, "Репозитории", "pgx", "Доступ к models, devices, commands")
+  Component(events, "EventPublisher", "amqp091-go", "Публикует команды, результаты и события жизненного цикла")
 }
 
 ContainerDb(db, "БД сервиса устройств", "PostgreSQL", "device_models, devices, commands")
 ContainerQueue(rabbit, "RabbitMQ", "AMQP + MQTT-плагин", "Команды, результаты, телеметрия")
-Container_Ext(auth, "Сервис доступа", "NestJS", "Дом и права пользователя")
+Container_Ext(auth, "Сервис доступа", "Go", "Дом и права пользователя")
 System_Ext(devices, "Устройства", "IoT", "Датчики, реле, лампы, ворота")
-Container_Ext(gateway, "API Gateway", "NestJS", "Клиентские запросы")
+Container_Ext(gateway, "API Gateway", "Go", "Клиентские запросы")
 
 Rel(gateway, api, "Устройства и команды", "HTTP / JSON")
 Rel(api, claim, "Подключение устройства", "in-process")
