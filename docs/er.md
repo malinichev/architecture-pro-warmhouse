@@ -5,7 +5,7 @@
 сервиса, между сервисами — логические ссылки по идентификаторам.
 
 Подробное описание сущностей, атрибутов, связей и инвариантов — в
-[README.md](https://github.com/malinichev/architecture-pro-warmhouse/blob/warmhouse/README.md#задание-3-разработка-er-диаграммы).
+[Project_template](https://github.com/malinichev/architecture-pro-warmhouse/blob/warmhouse/Project_template#задание-3-разработка-er-диаграммы).
 
 ## Логическая модель экосистемы
 

@@ -21,7 +21,8 @@
 
 ```text
 .
-├── README.md              # ответы по заданиям 1–6
+├── README.md              # краткое описание проекта
+├── Project_template       # ответы по заданиям
 ├── docs/
 │   ├── index.md           # эта страница
 │   ├── c4.md, er.md, api.md
