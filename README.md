@@ -1195,12 +1195,20 @@ Content-Type: application/json
 
 ### 6. Проверка и соответствие заданию
 
-Контракты проверены валидаторами:
+Контракты проверены валидаторами. Команды выполняются **из корня репозитория**: CLI ищет файл относительно текущего каталога, и при запуске из другой папки сообщает `error locating AsyncAPI document`.
 
 ```bash
 npx @redocly/cli lint docs/api/openapi.yaml        # 0 ошибок
 npx @asyncapi/cli validate docs/api/asyncapi.yaml  # 0 ошибок
 ```
+
+Если терминал открыт в другой папке, укажите абсолютный путь:
+
+```bash
+npx @asyncapi/cli validate "$(git rev-parse --show-toplevel)/docs/api/asyncapi.yaml"
+```
+
+Предупреждения `asyncapi2-message-messageId` — известная особенность валидатора: он считает одно и то же сообщение дважды, когда оно описано в `components.messages` и подключено через `$ref`. Ошибок в документе нет.
 
 | Требование задания | Где закрыто |
 | --- | --- |
