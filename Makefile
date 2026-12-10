@@ -9,7 +9,7 @@ NPM_CACHE ?= $(CURDIR)/.cache/npm
 help:
 	@printf '%s\n' \
 		'Общие команды:' \
-		'  make answers         синхронизировать Project_template.md с README.md' \
+		'  make answers         синхронизировать Project_template с README.md' \
 		'  make answers-check   проверить, что ответы в двух файлах совпадают' \
 		'  make diagrams        перерисовать SVG из .puml' \
 		'  make diagrams-check  проверить, что SVG соответствуют .puml' \
@@ -19,10 +19,10 @@ help:
 		'  make check           контракты + SVG + сборка сайта'
 
 answers:
-	cp README.md Project_template.md
+	cp README.md Project_template
 
 answers-check:
-	@diff -q README.md Project_template.md >/dev/null && echo 'Project_template.md синхронизирован с README.md' || (echo 'Project_template.md расходится с README.md: выполните make answers'; exit 1)
+	@diff -q README.md Project_template >/dev/null && echo 'Project_template синхронизирован с README.md' || (echo 'Project_template расходится с README.md: выполните make answers'; exit 1)
 
 diagrams:
 	docker run --rm -v "$(CURDIR)/docs/c4":/work $(PUML) -tsvg -charset UTF-8 /work/*.puml
