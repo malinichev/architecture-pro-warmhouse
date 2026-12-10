@@ -1,0 +1,38 @@
+name: Documentation
+
+on:
+  push:
+    branches: [main, warmhouse]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Контракты API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: make contracts
+
+  diagrams:
+    name: Актуальность диаграмм
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make diagrams-check
+
+  site:
+    name: Сборка сайта
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install mkdocs==1.6.1
+      - run: make docs-build

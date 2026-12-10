@@ -1297,3 +1297,19 @@ Locations - название комнаты, sensorId - идентификато
 2. Обеспечьте взаимодействие между микросервисами и монолитом (при желании с помощью брокера сообщений), чтобы постепенно перенести функциональность из монолита в микросервисы. 
 
 В результате у вас должны быть созданы Dockerfiles и docker-compose для запуска микросервисов. 
+# Документация как код
+
+Диаграммы, контракты и текст лежат в одном репозитории и меняются одним пул-реквестом с кодом. Исходник диаграммы — `.puml`, отрендеренный `.svg` коммитится рядом; контракты API описаны в OpenAPI и AsyncAPI; сайт документации собирается MkDocs из каталога [docs](docs).
+
+| Команда | Что делает |
+| --- | --- |
+| `make diagrams` | Перерисовывает SVG из всех `.puml` |
+| `make diagrams-check` | Проверяет, что SVG соответствуют исходникам |
+| `make contracts` | Линтует OpenAPI (Redocly) и валидирует AsyncAPI |
+| `make docs-build` | Собирает статический сайт в `site/` |
+| `make docs-serve` | Поднимает сайт на `http://127.0.0.1:8000` |
+| `make check` | Контракты + актуальность SVG + сборка сайта |
+
+Те же проверки выполняет CI в [.github/workflows/docs.yml](.github/workflows/docs.yml) на push и pull request. Сайт собирается из [mkdocs.yml](mkdocs.yml), страницы — [docs/index.md](docs/index.md), [docs/c4.md](docs/c4.md), [docs/er.md](docs/er.md), [docs/api.md](docs/api.md).
+
+Для локальной сборки нужны Docker, Node.js и MkDocs 1.6 (`pip install mkdocs==1.6.1`).
