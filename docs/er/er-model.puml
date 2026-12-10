@@ -1,0 +1,242 @@
+@startuml er-model
+title Экосистема «Тёплый дом» — логическая ER-модель (To-Be)
+
+hide circle
+hide empty methods
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam padding 4
+skinparam defaultFontSize 11
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #4A5568
+  HeaderBackgroundColor #EDF2F7
+}
+skinparam package {
+  BackgroundColor #FAFBFC
+  BorderColor #A0AEC0
+  FontStyle bold
+}
+
+package "auth — Сервис доступа" as auth #EEF6FF {
+  entity "users" as users {
+    * id : uuid <<PK>>
+    --
+    * email : citext <<UQ>>
+    * password_hash : text
+    * display_name : text
+    * status : user_status
+    locale : text
+    * created_at : timestamptz
+    * updated_at : timestamptz
+    last_login_at : timestamptz
+  }
+
+  entity "sessions" as sessions {
+    * id : uuid <<PK>>
+    --
+    * user_id : uuid <<FK>>
+    * refresh_token_hash : text <<UQ>>
+    user_agent : text
+    ip : inet
+    * expires_at : timestamptz
+    revoked_at : timestamptz
+    * created_at : timestamptz
+  }
+
+  entity "households" as households {
+    * id : uuid <<PK>>
+    --
+    * owner_id : uuid <<FK>>
+    * name : text
+    address : text
+    * timezone : text
+    * created_at : timestamptz
+    * updated_at : timestamptz
+    archived_at : timestamptz
+  }
+
+  entity "rooms" as rooms {
+    * id : uuid <<PK>>
+    --
+    * household_id : uuid <<FK>>
+    * name : text
+    floor : smallint
+    * sort_order : smallint
+    * created_at : timestamptz
+  }
+
+  entity "household_members" as members {
+    * household_id : uuid <<PK,FK>>
+    * user_id : uuid <<PK,FK>>
+    --
+    * role : member_role
+    invited_by : uuid <<FK>>
+    * joined_at : timestamptz
+  }
+}
+
+package "device — Сервис устройств" as device #FFF6E8 {
+  entity "device_models" as models {
+    * id : uuid <<PK>>
+    --
+    * vendor : text
+    * model_code : text <<UQ>>
+    * name : text
+    * protocol : device_protocol
+    * capabilities : jsonb
+    kit_sku : text
+    * is_active : boolean
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+
+  entity "devices" as devices {
+    * id : uuid <<PK>>
+    --
+    * household_id : uuid <<лог.>>
+    room_id : uuid <<лог.>>
+    * model_id : uuid <<FK>>
+    * serial_number : text <<UQ>>
+    * name : text
+    * status : device_status
+    * desired_state : jsonb
+    * reported_state : jsonb
+    firmware_version : text
+    last_seen_at : timestamptz
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+
+  entity "claim_codes" as claims {
+    * id : uuid <<PK>>
+    --
+    * code : text <<UQ>>
+    * model_id : uuid <<FK>>
+    * status : claim_status
+    * expires_at : timestamptz
+    activated_at : timestamptz
+    device_id : uuid <<UQ,FK>>
+    * created_at : timestamptz
+  }
+
+  entity "commands" as commands {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * request_id : uuid
+    requested_by : uuid <<лог.>>
+    * capability : text
+    * payload : jsonb
+    * status : command_status
+    * attempts : smallint
+    error : text
+    * created_at : timestamptz
+    sent_at : timestamptz
+    completed_at : timestamptz
+  }
+}
+
+package "telemetry — Сервис телеметрии" as telemetry #EAF8F1 {
+  entity "readings" as readings {
+    * id : bigserial <<PK>>
+    --
+    * device_id : uuid <<лог.>>
+    * household_id : uuid <<лог.>>
+    * metric : text
+    * value : numeric(12,3)
+    * unit : text
+    * recorded_at : timestamptz <<PK,партиция>>
+    * received_at : timestamptz
+  }
+
+  entity "daily_stats" as daily_stats {
+    * device_id : uuid <<PK,лог.>>
+    * metric : text <<PK>>
+    * day : date <<PK>>
+    --
+    * min_value : numeric(12,3)
+    * max_value : numeric(12,3)
+    * avg_value : numeric(12,3)
+    * samples : integer
+  }
+}
+
+package "automation — Сервис сценариев" as automation #F3EDFF {
+  entity "rules" as rules {
+    * id : uuid <<PK>>
+    --
+    * household_id : uuid <<лог.>>
+    * name : text
+    * enabled : boolean
+    * trigger : jsonb
+    * condition : jsonb
+    * actions : jsonb
+    * version : integer
+    created_by : uuid <<лог.>>
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+
+  entity "rule_versions" as rule_versions {
+    * rule_id : uuid <<PK,FK>>
+    * version : integer <<PK>>
+    --
+    * definition : jsonb
+    * created_at : timestamptz
+  }
+
+  entity "rule_runs" as rule_runs {
+    * id : uuid <<PK>>
+    --
+    * rule_id : uuid <<FK>>
+    * rule_version : integer <<FK>>
+    * status : run_status
+    trigger_event_id : uuid
+    * idempotency_key : text <<UQ>>
+    * started_at : timestamptz
+    finished_at : timestamptz
+    error : text
+  }
+}
+
+' ---------- Связи внутри сервиса доступа ----------
+users ||--o{ sessions : "владеет сессиями"
+users ||--o{ households : "владеет домами"
+users ||--o{ members : "участвует"
+households ||--o{ members : "даёт доступ"
+households ||--o{ rooms : "содержит комнаты"
+
+' ---------- Связи внутри сервиса устройств ----------
+models ||--o{ devices : "тип устройства"
+models ||--o{ claims : "claim-код комплекта"
+devices |o--o| claims : "активирован кодом"
+devices ||--o{ commands : "получает команды"
+
+' ---------- Связи внутри сервиса сценариев ----------
+rules ||--o{ rule_versions : "версии правила"
+rules ||--o{ rule_runs : "запуски"
+rule_versions ||--o{ rule_runs : "запуск по версии"
+
+' ---------- Логические ссылки между сервисами ----------
+households ||..o{ devices : "household_id (лог.)"
+rooms ||..o{ devices : "room_id (лог.)"
+users ||..o{ commands : "requested_by (лог.)"
+devices ||..o{ readings : "device_id (лог.)"
+households ||..o{ readings : "household_id (лог.)"
+devices ||..o{ daily_stats : "device_id (лог.)"
+households ||..o{ rules : "household_id (лог.)"
+users ||..o{ rules : "created_by (лог.)"
+
+legend right
+  **PK** — первичный ключ, **FK** — внешний ключ,
+  **UQ** — уникальный индекс, **лог.** — ссылка на чужой сервис
+  (проверяется приложением, физического FK нет).
+
+  Сплошная линия — идентифицирующая связь внутри одной БД,
+  пунктир — логическая ссылка между базами сервисов.
+endlegend
+
+@enduml
