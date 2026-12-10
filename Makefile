@@ -4,17 +4,25 @@ ASYNCAPI ?= @asyncapi/cli@3.2.0
 MKDOCS ?= mkdocs
 NPM_CACHE ?= $(CURDIR)/.cache/npm
 
-.PHONY: help diagrams diagrams-check contracts docs-build docs-serve check
+.PHONY: help answers answers-check diagrams diagrams-check contracts docs-build docs-serve check
 
 help:
 	@printf '%s\n' \
 		'Общие команды:' \
+		'  make answers         синхронизировать Project_template.md с README.md' \
+		'  make answers-check   проверить, что ответы в двух файлах совпадают' \
 		'  make diagrams        перерисовать SVG из .puml' \
 		'  make diagrams-check  проверить, что SVG соответствуют .puml' \
 		'  make contracts       проверить OpenAPI и AsyncAPI' \
 		'  make docs-build      собрать сайт MkDocs в site/' \
 		'  make docs-serve      локальный сервер http://127.0.0.1:8000' \
 		'  make check           контракты + SVG + сборка сайта'
+
+answers:
+	cp README.md Project_template.md
+
+answers-check:
+	@diff -q README.md Project_template.md >/dev/null && echo 'Project_template.md синхронизирован с README.md' || (echo 'Project_template.md расходится с README.md: выполните make answers'; exit 1)
 
 diagrams:
 	docker run --rm -v "$(CURDIR)/docs/c4":/work $(PUML) -tsvg -charset UTF-8 /work/*.puml
@@ -38,4 +46,4 @@ docs-build:
 docs-serve:
 	$(MKDOCS) serve
 
-check: contracts diagrams-check docs-build
+check: answers-check contracts diagrams-check docs-build

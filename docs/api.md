@@ -2,7 +2,7 @@
 
 Контракты экосистемы: клиентский REST через API Gateway и асинхронные события
 между сервисами и устройствами. Подробное обоснование — в
-[Project_template](https://github.com/malinichev/architecture-pro-warmhouse/blob/warmhouse/Project_template#задание-4-создание-и-документирование-api).
+[README.md](https://github.com/malinichev/architecture-pro-warmhouse/blob/warmhouse/README.md#задание-4-создание-и-документирование-api).
 
 ## Документы
 

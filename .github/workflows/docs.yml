@@ -9,6 +9,13 @@ permissions:
   contents: read
 
 jobs:
+  answers:
+    name: Синхронизация ответов
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make answers-check
+
   contracts:
     name: Контракты API
     runs-on: ubuntu-latest
