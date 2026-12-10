@@ -63,10 +63,11 @@ test('resolveIds defaults to Unknown location and sensor id 0 when nothing is pr
   });
 });
 
-test('randomTemperature stays within the 18..24 range and is rounded to one decimal', () => {
+test('randomTemperature stays within the 18..24 range and is rounded to one hundredth', () => {
   assert.equal(randomTemperature(() => 0), 18);
   assert.equal(randomTemperature(() => 1), 24);
-  assert.equal(randomTemperature(() => 0.123456), 18.7);
+  assert.equal(randomTemperature(() => 0.123456), 18.74);
+  assert.equal(randomTemperature(() => 0.654321), 21.93);
 });
 
 test('buildTemperatureResponse returns the contract expected by the monolith', () => {
@@ -97,4 +98,45 @@ test('buildTemperatureResponse resolves missing ids before building the payload'
   assert.equal(response.location, 'Kitchen');
   assert.equal(response.sensor_id, '3');
   assert.equal(response.value, 18);
+});
+
+test('buildTemperatureResponse shifts the value when it equals the previous one', () => {
+  const response = buildTemperatureResponse(
+    { location: 'Bedroom' },
+    { random: () => 0, previousValue: 18 },
+  );
+
+  assert.equal(response.value, 18.01);
+});
+
+test('buildTemperatureResponse shifts down at the top of the range', () => {
+  const response = buildTemperatureResponse(
+    { location: 'Bedroom' },
+    { random: () => 1, previousValue: 24 },
+  );
+
+  assert.equal(response.value, 23.99);
+});
+
+test('buildTemperatureResponse keeps the random value when it differs from the previous one', () => {
+  const response = buildTemperatureResponse(
+    { location: 'Bedroom' },
+    { random: () => 0.5, previousValue: 18 },
+  );
+
+  assert.equal(response.value, 21);
+});
+
+test('buildTemperatureResponse never leaves the 18..24 range after the shift', () => {
+  const low = buildTemperatureResponse(
+    { location: 'Bedroom' },
+    { random: () => 0, previousValue: 18 },
+  );
+  const high = buildTemperatureResponse(
+    { location: 'Bedroom' },
+    { random: () => 1, previousValue: 24 },
+  );
+
+  assert.ok(low.value >= 18 && low.value <= 24);
+  assert.ok(high.value >= 18 && high.value <= 24);
 });

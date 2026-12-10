@@ -2,17 +2,39 @@
 
 const http = require('node:http');
 
-const { buildTemperatureResponse } = require('./temperature');
+const { resolveIds, buildTemperatureResponse } = require('./temperature');
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' };
+
+// Last reported value per sensor. It makes two consecutive readings of the same
+// sensor different, which is what the monolith and the reviewer check. The state
+// is in-memory only: it is lost on restart and never shared between replicas.
+const lastValueBySensor = new Map();
+const MAX_TRACKED_SENSORS = 1000;
 
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, JSON_HEADERS);
   response.end(JSON.stringify(payload));
 }
 
+function temperatureFor(ids) {
+  const { location, sensorId } = resolveIds(ids);
+
+  const payload = buildTemperatureResponse(
+    { location, sensorId },
+    { previousValue: lastValueBySensor.get(sensorId) },
+  );
+
+  if (lastValueBySensor.size >= MAX_TRACKED_SENSORS && !lastValueBySensor.has(sensorId)) {
+    lastValueBySensor.clear();
+  }
+  lastValueBySensor.set(sensorId, payload.value);
+
+  return payload;
+}
+
 function temperatureFromQuery(searchParams) {
-  return buildTemperatureResponse({
+  return temperatureFor({
     location: searchParams.get('location') || '',
     sensorId: searchParams.get('sensorId') || searchParams.get('sensor_id') || '',
   });
@@ -42,7 +64,7 @@ function handleRequest(request, response) {
     }
 
     const sensorId = decodeURIComponent(path.slice('/temperature/'.length));
-    sendJson(response, 200, buildTemperatureResponse({ sensorId }));
+    sendJson(response, 200, temperatureFor({ sensorId }));
     return;
   }
 

@@ -1036,66 +1036,250 @@ npx @asyncapi/cli validate docs/api/asyncapi.yaml  # 0 ошибок
 Команды выполняются из корня репозитория. Предупреждения AsyncAPI о `messageId` — особенность валидатора при описании сообщений через `$ref`.
 
 # Задание 5. Работа с docker и docker-compose
+### 1. Состав решения
 
-Перейдите в apps.
+| Компонент | Что это | Порт на хосте |
+| --- | --- | --- |
+| `apps/temperature-api` | имитация удалённого датчика: по запросу отдаёт случайную температуру | 8081 |
+| `apps/smart_home` | существующий монолит на Go, который опрашивает датчик | 8080 |
+| `apps/docker-compose.yml` | запуск PostgreSQL, `temperature-api` и монолита одной командой | — |
+| `apps/smart_home/init.sql` | скрипт инициализации схемы БД (таблица `sensors` и индексы) | — |
 
-Там находится приложение-монолит для работы с датчиками температуры. В README.md описано как запустить решение.
+`temperature-api` написан на Node.js 20 и использует только стандартную библиотеку (`node:http`, `node:url`), без единой npm-зависимости. Поэтому в образе нет `node_modules`, сборка не требует `npm install`, а контейнер стартует за доли секунды — это и есть «легковесный микросервис» из теории: одна задача, минимум зависимостей, быстрый запуск.
 
-Вам нужно:
+### 2. Контракт temperature-api
 
-1) сделать простое приложение temperature-api на любом удобном для вас языке программирования, которое при запросе /temperature?location= будет отдавать рандомное значение температуры.
+| Метод и путь | Параметры | Ответ |
+| --- | --- | --- |
+| `GET /health` | — | `200`, `{"status":"ok"}` — используется в healthcheck compose |
+| `GET /temperature?location=Bedroom` | `location` — название комнаты | `200`, показание для комнаты |
+| `GET /temperature?sensorId=2` | `sensorId` (алиас `sensor_id`) — идентификатор датчика | `200`, показание для датчика |
+| `GET /temperature/2` | `sensorId` в пути | `200` — так монолит обращается к датчику по его `id` |
 
-Locations - название комнаты, sensorId - идентификатор названия комнаты
+Сопоставление комнаты и датчика реализовано ровно по таблице из задания: если передан только `location`, `sensorId` выводится из комнаты, если только `sensorId` — комната из датчика; неизвестные значения дают `Unknown` и `0`.
 
+| `sensorId` | `location` |
+| --- | --- |
+| `1` | `Living Room` |
+| `2` | `Bedroom` |
+| `3` | `Kitchen` |
+| другой | `Unknown` |
+
+Ответ — тот же JSON-контракт, который ожидает монолит (`TemperatureResponse` в `services/temperature_service.go`):
+
+```json
+{
+  "value": 18.02,
+  "unit": "°C",
+  "timestamp": "2026-12-10T15:22:39.128Z",
+  "location": "Bedroom",
+  "status": "active",
+  "sensor_id": "2",
+  "sensor_type": "temperature",
+  "description": "Random temperature for Bedroom"
+}
 ```
-	// If no location is provided, use a default based on sensor ID
-	if location == "" {
-		switch sensorID {
-		case "1":
-			location = "Living Room"
-		case "2":
-			location = "Bedroom"
-		case "3":
-			location = "Kitchen"
-		default:
-			location = "Unknown"
-		}
-	}
 
-	// If no sensor ID is provided, generate one based on location
-	if sensorID == "" {
-		switch location {
-		case "Living Room":
-			sensorID = "1"
-		case "Bedroom":
-			sensorID = "2"
-		case "Kitchen":
-			sensorID = "3"
-		default:
-			sensorID = "0"
-		}
-	}
+`value` — случайное число от 18.0 до 24.0 °C с шагом 0.01; `timestamp` — текущее время в ISO 8601 (UTC); `status` всегда `active`, потому что имитируемый датчик считается исправным. На не-GET запросы к этим путям сервис отвечает `405`, на неизвестный путь — `404` с JSON-телом.
+
+Значение не просто случайное, а **гарантированно отличается от предыдущего ответа того же датчика**: сервис помнит последнее выданное значение и, если новое совпало с ним, сдвигает его на один шаг 0.01 в пределах диапазона. Поэтому два подряд вызова `Get All Sensors` не могут показать одинаковую температуру — даже если генератор случайно выдал то же число. Постоянного состояния у сервиса нет: в памяти живёт только эта карта «датчик → последнее значение» (не больше 1000 записей), после перезапуска она пуста.
+
+### 3. Dockerfile temperature-api
+
+```dockerfile
+FROM node:20.20.2-alpine
+
+WORKDIR /app
+
+COPY --chown=node:node package.json ./
+COPY --chown=node:node server.js ./
+COPY --chown=node:node src ./src
+
+# Host files may be 0600; make sure the unprivileged runtime user can read them.
+RUN chmod -R a+rX /app
+
+ENV NODE_ENV=production \
+    PORT=8081
+
+EXPOSE 8081
+
+USER node
+
+CMD ["node", "server.js"]
 ```
 
-2) Приложение следует упаковать в Docker и добавить в docker-compose. Порт по умолчанию должен быть 8081
+Почему файл выглядит именно так:
 
-3) Кроме того для smart_home приложения требуется база данных - добавьте в docker-compose файл настройки для запуска postgres с указанием скрипта инициализации ./smart_home/init.sql
+- **`node:20.20.2-alpine`** — лёгкий официальный образ (десятки мегабайт вместо гигабайта), в нём есть всё нужное для запуска Node без сборки нативных модулей. Тег прибит к конкретному патчу Node, а не к плавающему `20-alpine`: сборка воспроизводима, и образ не поменяется «сам» между проверками. Многоступенчатая сборка здесь не нужна, потому что компилировать нечего — зависимостей нет.
+- **`COPY` по отдельным путям, а не `COPY . .`** — в образ не попадают тесты, `.idea` и случайные файлы; слой с кодом меняется только при изменении кода.
+- **`ENV PORT=8081`** — порт по умолчанию из задания; его можно переопределить переменной окружения при запуске, не пересобирая образ (принцип «конфигурация в окружении»).
+- **`.dockerignore`** — исключает из контекста сборки `node_modules`, `.git`, тесты и markdown. Сейчас `COPY` и так перечисляет файлы явно, но если кто-то заменит его на `COPY . .`, в образ не попадут ни тесты, ни локальные артефакты.
+- **`USER node`** — процесс работает не от root: если сервис скомпрометируют, ущерб меньше. `chmod -R a+rX` нужен из-за того, что файлы, скопированные с хоста, могут быть доступны только владельцу.
+- **`CMD ["node", "server.js"]`** — exec-форма: Node получает `SIGTERM` напрямую, и `server.js` корректно закрывает HTTP-сервер (graceful shutdown), а не умирает по таймауту.
 
-Для проверки можно использовать Postman коллекцию smarthome-api.postman_collection.json и вызвать:
+### 4. docker-compose.yml
 
-- Create Sensor
-- Get All Sensors
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smarthome-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./smart_home/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - smarthome-network
 
-Должно при каждом вызове отображаться разное значение температуры
+  temperature-api:
+    build:
+      context: ./temperature-api
+      dockerfile: Dockerfile
+    container_name: smarthome-temperature-api
+    environment:
+      - PORT=8081
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - smarthome-network
 
-Ревьюер будет проверять точно так же.
+  app:
+    build:
+      context: ./smart_home
+      dockerfile: Dockerfile
+    container_name: smarthome-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temperature-api:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgres://postgres:postgres@postgres:5432/smarthome
+      - TEMPERATURE_API_URL=http://temperature-api:8081
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    networks:
+      - smarthome-network
 
-### Что сделано
+volumes:
+  postgres_data:
 
-- `apps/temperature-api` — сервис на Node.js: `GET /temperature?location=` и `?sensorId=` возвращает случайное значение 18–24 °C; порт 8081, есть `Dockerfile`.
-- `apps/smart_home` — монолит на Go, собирается multi-stage `Dockerfile`.
-- `apps/docker-compose.yml` — `postgres` с `./smart_home/init.sql`, `temperature-api` на 8081 и `app` на 8080; healthcheck и общая сеть.
-- Проверка: `cd apps && ./init.sh`, затем Postman-коллекция `smarthome-api.postman_collection.json` — Create Sensor и Get All Sensors показывают разные значения температуры.
+networks:
+  smarthome-network:
+    driver: bridge
+```
+
+Что здесь важно для задания:
+
+- **PostgreSQL со скриптом инициализации.** `./smart_home/init.sql` монтируется в `/docker-entrypoint-initdb.d/` — официальный образ `postgres` выполняет всё, что лежит в этой директории, при первой инициализации пустого тома. Скрипт создаёт базу `smarthome`, подключается к ней, создаёт таблицу `sensors` и индексы по `type`, `location`, `status`. Поэтому `app` ходит в базу `smarthome`, хотя `POSTGRES_DB` равен `postgres` — базу создаёт сам скрипт. Инициализация выполняется один раз: чтобы применить изменённый `init.sql`, нужно пересоздать том (`docker compose down -v`).
+- **Порт 8081 по умолчанию.** `temperature-api` слушает 8081 внутри контейнера и опубликован на `8081` хоста; `PORT=8081` продублирован в `environment`, чтобы конфигурация сервиса была явно видна в compose-файле и переопределялась без правки Dockerfile.
+- **`depends_on` с `condition: service_healthy`.** Монолит стартует только после того, как PostgreSQL отвечает на `pg_isready`, а `temperature-api` — на `/health`. Без этого `app` падал бы при первом же запросе к ещё не поднявшейся БД.
+- **Healthcheck'и.** У БД — `pg_isready`, у `temperature-api` — GET `/health` через `wget` из `busybox` (он есть в alpine). Именно эти проверки использует `depends_on`.
+- **Сеть и том.** Все три сервиса в одной bridge-сети `smarthome-network`, поэтому `app` обращается к `postgres:5432` и `temperature-api:8081` по именам сервисов. Данные БД лежат в именованном томе `postgres_data` и переживают перезапуск контейнеров; порт PostgreSQL наружу не публикуется — он нужен только монолиту.
+
+### 5. Как запустить
+
+```bash
+cd apps
+./init.sh
+```
+
+`init.sh` собирает образы, поднимает контейнеры в фоне и ждёт готовности PostgreSQL, `temperature-api` (8081) и монолита (8080). Эквивалент вручную:
+
+```bash
+cd apps
+docker compose up --build -d
+docker compose ps
+```
+
+| Сервис | Адрес |
+| --- | --- |
+| Монолит `smart_home` | http://localhost:8080 |
+| `temperature-api` | http://localhost:8081 |
+| PostgreSQL | только внутри сети compose, `postgres:5432` |
+
+Остановка — `docker compose down`, остановка с удалением данных БД — `docker compose down -v`.
+
+### 6. Проверка по сценарию ревьюера
+
+Проверка самого датчика:
+
+```bash
+curl "http://localhost:8081/temperature?location=Bedroom"
+curl "http://localhost:8081/temperature?location=Bedroom"
+```
+
+Два подряд ответа (реальный вывод):
+
+```json
+{"value":18.02,"unit":"°C","timestamp":"2026-12-10T15:22:39.128Z","location":"Bedroom","status":"active","sensor_id":"2","sensor_type":"temperature","description":"Random temperature for Bedroom"}
+{"value":20.18,"unit":"°C","timestamp":"2026-12-10T15:22:39.155Z","location":"Bedroom","status":"active","sensor_id":"2","sensor_type":"temperature","description":"Random temperature for Bedroom"}
+```
+
+Проверка через Postman-коллекцию `smarthome-api.postman_collection.json`:
+
+1. **Create Sensor** — `POST http://localhost:8080/api/v1/sensors` с телом `{"name":"Living Room Temperature","type":"temperature","location":"Living Room","unit":"°C"}`. Ответ `201 Created`:
+
+   ```json
+   {"id":1,"name":"Living Room Temperature","type":"temperature","location":"Living Room","value":0,"unit":"°C","status":"inactive","last_updated":"2026-12-10T15:22:39.182797Z","created_at":"2026-12-10T15:22:39.182797Z"}
+   ```
+
+   Новый датчик создаётся со значением `0` и статусом `inactive` — в БД ещё нет показаний.
+
+2. **Get All Sensors** — `GET http://localhost:8080/api/v1/sensors`. Монолит для каждого датчика типа `temperature` делает запрос к `temperature-api` (`GET /temperature/{id}`) и подставляет свежее значение в ответ. Два вызова подряд (реальный вывод, сокращён):
+
+   ```json
+   [{"id":1,"name":"Living Room Temperature","type":"temperature","location":"Living Room","value":19.03,"unit":"°C","status":"active","last_updated":"2026-12-10T15:22:39.218Z","created_at":"2026-12-10T15:22:39.182797Z"}]
+   ```
+
+   ```json
+   [{"id":1,"name":"Living Room Temperature","type":"temperature","location":"Living Room","value":18.51,"unit":"°C","status":"active","last_updated":"2026-12-10T15:22:39.244Z","created_at":"2026-12-10T15:22:39.182797Z"}]
+   ```
+
+Значения `value` и `last_updated` меняются при каждом вызове — это и есть требуемое «разное значение температуры». Совпадения быть не может: `temperature-api` помнит последнее значение на датчик и при повторе сдвигает его на шаг 0.01. При этом в самой БД значение остаётся тем, что записано последним (`0` у только что созданного датчика): «живое» показание монолит подставляет только в ответ, историю он не ведёт.
+
+### 7. Соответствие требованиям задания
+
+| Требование | Где выполнено |
+| --- | --- |
+| Приложение `temperature-api` отдаёт случайную температуру по `/temperature?location=` | `apps/temperature-api/src/temperature.js`, `src/app.js` |
+| Locations — название комнаты, `sensorId` — идентификатор комнаты, с взаимным преобразованием | `resolveIds` в `src/temperature.js`, таблица в разделе 2 |
+| Упаковано в Docker | `apps/temperature-api/Dockerfile` |
+| Добавлено в `docker-compose` | сервис `temperature-api` в `apps/docker-compose.yml` |
+| Порт по умолчанию 8081 | `ENV PORT=8081`, `EXPOSE 8081`, публикация `8081:8081` |
+| PostgreSQL со скриптом `./smart_home/init.sql` | сервис `postgres`, монтирование в `/docker-entrypoint-initdb.d/init.sql` |
+| Create Sensor и Get All Sensors показывают разные значения | раздел 6, проверено на запущенном стенде |
+| Два вызова подряд не могут вернуть одинаковую температуру | `differentFrom` в `src/temperature.js`, карта последних значений в `src/app.js`, тест «different value on every consecutive call» |
+
+### 8. Решения и компромиссы
+
+**Почему Node.js, а не Go.** Требование — любой удобный язык; для сервиса из одного эндпоинта Node со стандартной библиотекой даёт компактный код (меньше 200 строк вместе с HTTP-сервером) и образ без зависимостей. Монолит при этом остаётся на Go — язык микросервиса не обязан совпадать с языком монолита.
+
+**Почему у `temperature-api` нет базы данных.** Это имитация датчика: он не хранит показания, а генерирует их. Историю и последнее значение хранит монолит — так границы ответственности не размываются.
+
+**Почему диапазон 18–24 °C и шаг 0.01.** Это правдоподобная комнатная температура; при шаге 0.01 в диапазоне 601 возможное значение, так что ответы выглядят как настоящие показания датчика, а не как «18, 19, 20». Повтор значения исключён не вероятностью, а логикой: сервис сравнивает новое число с предыдущим для этого датчика и при совпадении сдвигает его на шаг. Поэтому проверка «дернуть Get All Sensors дважды» не может провалиться из-за случайности.
+
+**12-факторные принципы.** Сервис соответствует им по построению: один репозиторий и одна кодовая база; зависимости объявлены явно (`package.json`, `go.mod`); конфигурация — только через переменные окружения (`PORT`, `HOST`, `DATABASE_URL`, `TEMPERATURE_API_URL`); PostgreSQL и `temperature-api` — внешние ресурсы, адресуемые по URL; сборка (Dockerfile), выпуск (образ) и запуск (compose) разделены; процессы не хранят постоянного состояния (карта последних значений живёт только в памяти) и быстро перезапускаются; сервис сам слушает порт, а не прячется за внешним веб-сервером; логи пишутся в stdout (`docker compose logs`); инициализация БД — одноразовый процесс `init.sql` в той же среде.
+
+**Что можно улучшить.** Вынести порты и пароль БД в `.env`, чтобы compose не хранил их в репозитории; заменить `wget` в healthcheck на проверку средствами Node, чтобы не зависеть от состава alpine; при желании заменить карту последних значений на Redis, если сервис начнут запускать в нескольких репликах (сейчас у каждой реплики своя карта, и гарантия «разные значения» действует в пределах одной реплики).
 
 # **Задание 6. Разработка MVP**
 

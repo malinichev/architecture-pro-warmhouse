@@ -14,6 +14,19 @@ const SENSOR_ID_BY_LOCATION = {
 
 const MIN_TEMPERATURE = 18;
 const MAX_TEMPERATURE = 24;
+const TEMPERATURE_STEP = 0.01;
+const TEMPERATURE_DECIMALS = 2;
+
+/**
+ * Rounds a value to the resolution of the reported temperature (0.01 °C).
+ *
+ * @param {number} value
+ * @returns {number}
+ */
+function roundTemperature(value) {
+  const factor = 10 ** TEMPERATURE_DECIMALS;
+  return Math.round(value * factor) / factor;
+}
 
 /**
  * Resolves the location and sensor id pair, filling the missing value from the
@@ -38,28 +51,51 @@ function resolveIds({ location, sensorId } = {}) {
 }
 
 /**
- * Produces a random temperature inside the 18..24 range, rounded to 0.1.
+ * Produces a random temperature inside the 18..24 range, rounded to 0.01.
  *
  * @param {() => number} random
  * @returns {number}
  */
 function randomTemperature(random = Math.random) {
-  const value = MIN_TEMPERATURE + random() * (MAX_TEMPERATURE - MIN_TEMPERATURE);
-  return Math.round(value * 10) / 10;
+  return roundTemperature(MIN_TEMPERATURE + random() * (MAX_TEMPERATURE - MIN_TEMPERATURE));
+}
+
+/**
+ * Makes sure a reading never repeats the previous one: if the generated value
+ * equals it, the value is shifted by one step (wrapping at the range border).
+ *
+ * @param {number|undefined} previousValue
+ * @param {number} value
+ * @returns {number}
+ */
+function differentFrom(previousValue, value) {
+  if (previousValue === undefined || value !== previousValue) {
+    return value;
+  }
+
+  const shifted = value + TEMPERATURE_STEP <= MAX_TEMPERATURE
+    ? value + TEMPERATURE_STEP
+    : value - TEMPERATURE_STEP;
+
+  return roundTemperature(shifted);
 }
 
 /**
  * Builds the payload consumed by the smart_home monolith.
  *
  * @param {{location?: string, sensorId?: string}} ids
- * @param {{now?: () => Date, random?: () => number}} [deps]
+ * @param {{now?: () => Date, random?: () => number, previousValue?: number}} [deps]
  * @returns {object}
  */
-function buildTemperatureResponse(ids, { now = () => new Date(), random = Math.random } = {}) {
+function buildTemperatureResponse(
+  ids,
+  { now = () => new Date(), random = Math.random, previousValue } = {},
+) {
   const { location, sensorId } = resolveIds(ids);
+  const value = differentFrom(previousValue, randomTemperature(random));
 
   return {
-    value: randomTemperature(random),
+    value,
     unit: '°C',
     timestamp: now().toISOString(),
     location,

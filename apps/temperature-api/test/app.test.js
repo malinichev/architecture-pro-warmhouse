@@ -65,15 +65,27 @@ test('GET /temperature without parameters falls back to the unknown location', a
   });
 });
 
-test('GET /temperature returns a different value on repeated calls', async () => {
+test('GET /temperature returns a different value on every consecutive call', async () => {
   await withServer(async (baseUrl) => {
-    const values = new Set();
-    for (let i = 0; i < 10; i += 1) {
+    let previous;
+    for (let i = 0; i < 5; i += 1) {
       const response = await fetch(`${baseUrl}/temperature?location=Kitchen`);
       const body = await response.json();
-      values.add(body.value);
+      if (previous !== undefined) {
+        assert.notEqual(body.value, previous, 'expected consecutive calls to differ');
+      }
+      previous = body.value;
     }
-    assert.ok(values.size > 1, 'expected random values to differ between calls');
+  });
+});
+
+test('GET /temperature keeps a separate last value per sensor', async () => {
+  await withServer(async (baseUrl) => {
+    for (const sensorId of ['1', '2']) {
+      const first = await (await fetch(`${baseUrl}/temperature/${sensorId}`)).json();
+      const second = await (await fetch(`${baseUrl}/temperature/${sensorId}`)).json();
+      assert.notEqual(second.value, first.value, `expected sensor ${sensorId} values to differ`);
+    }
   });
 });
 
