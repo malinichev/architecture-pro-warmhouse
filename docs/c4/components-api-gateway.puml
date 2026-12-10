@@ -8,7 +8,6 @@ Container_Boundary(gw, "API Gateway — Go") {
   Component(controllers, "HTTP-обработчики", "net/http, go-playground/validator", "Публичные эндпоинты /v1: дома, устройства, команды, телеметрия, сценарии")
   Component(realtime, "WSHub", "gorilla/websocket", "Подписка клиента на события устройства и телеметрию, рассылка обновлений")
   Component(upstream, "Клиенты сервисов", "net/http, retryablehttp", "HTTP-вызовы внутренних сервисов, таймауты и повторные попытки")
-  Component(legacy, "Прокси к монолиту", "Go, HTTP", "Strangler-фасад: пока функциональность отопления не перенесена, запросы идут в монолит")
   Component(limits, "RateLimitMiddleware", "x/time/rate", "Ограничение частоты запросов по пользователю и IP")
 }
 
@@ -17,19 +16,16 @@ Container_Ext(device, "Сервис устройств", "Go, REST", "Устро
 Container_Ext(telemetry, "Сервис телеметрии", "Go, REST", "История и графики")
 Container_Ext(automation, "Сервис сценариев", "Go, REST", "Правила автоматизации")
 Container_Ext(media, "Сервис камер", "Go", "Снимки и поток")
-System_Ext(legacy_sys, "Legacy-монолит", "Go", "Управление отоплением As-Is")
 
 Rel(guard, controllers, "Пропускает авторизованный запрос", "in-process")
 Rel(limits, controllers, "Ограничивает частоту", "in-process")
 Rel(controllers, upstream, "Вызывает доменные операции", "in-process")
-Rel(controllers, legacy, "Проксирует запросы отопления", "in-process")
 Rel(controllers, realtime, "Публикует обновления клиенту", "in-process")
 Rel(upstream, auth, "Проверка токена и прав", "HTTP / JSON")
 Rel(upstream, device, "Устройства и команды", "HTTP / JSON")
 Rel(upstream, telemetry, "Телеметрия", "HTTP / JSON")
 Rel(upstream, automation, "Сценарии", "HTTP / JSON")
 Rel(upstream, media, "Снимки и поток", "HTTPS")
-Rel(legacy, legacy_sys, "HTTP-вызов", "REST")
 
 LAYOUT_WITH_LEGEND()
 @enduml

@@ -8,12 +8,11 @@ Person(support, "Сотрудник поддержки", "Диагностиру
 Person_Ext(partner, "Партнёр-производитель", "Публикует модели устройств в каталоге")
 
 System_Ext(devices, "Устройства умного дома", "Датчики, реле, лампы, ворота, камеры")
-System_Ext(legacy, "Legacy-монолит (Go)", "As-Is: отопление и датчики на период миграции")
 System_Ext(push, "Push-провайдер", "FCM / APNs для уведомлений")
 
 Container(web, "Веб-приложение", "React, TypeScript", "Личный кабинет владельца и админка поддержки")
 
-Container(gateway, "API Gateway", "Go, chi, REST + WebSocket", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, прокси к монолиту")
+Container(gateway, "API Gateway", "Go, chi, REST + WebSocket", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, агрегация ответов")
 
 Container_Boundary(services, "Микросервисы (Go 1.22)") {
   Container(auth, "Сервис доступа", "Go, REST", "Пользователи, вход и JWT, дома, комнаты, роли")
@@ -25,7 +24,6 @@ Container_Boundary(services, "Микросервисы (Go 1.22)") {
 
 ContainerQueue(rabbit, "RabbitMQ", "AMQP + MQTT-плагин", "Очереди команд, телеметрии и событий; MQTT-транспорт для устройств")
 ContainerDb(postgres, "PostgreSQL", "один кластер, отдельная БД на сервис", "auth, device, telemetry, automation, media")
-ContainerDb(legacy_db, "БД монолита", "PostgreSQL", "Таблица sensors (As-Is)")
 
 Rel(owner, web, "Пользуется личным кабинетом", "HTTPS")
 Rel(support, web, "Работает с обращениями", "HTTPS")
@@ -37,7 +35,6 @@ Rel(gateway, device, "Устройства и команды", "HTTP / JSON")
 Rel(gateway, telemetry, "История и графики", "HTTP / JSON")
 Rel(gateway, automation, "Сценарии", "HTTP / JSON")
 Rel(gateway, media, "Снимки и поток", "HTTPS")
-Rel(gateway, legacy, "Проксирует ещё не перенесённые вызовы отопления", "HTTP / JSON")
 
 Rel(auth, postgres, "Читает и пишет", "SQL")
 Rel(device, postgres, "Читает и пишет", "SQL")
@@ -52,8 +49,6 @@ Rel(rabbit, devices, "Доставляет команды и принимает 
 Rel(media, devices, "Снимки и поток с камер", "RTSP")
 Rel(automation, device, "Отправляет команды по сценарию", "HTTP / JSON")
 Rel(automation, push, "Отправляет push", "HTTPS / REST")
-Rel(legacy, legacy_db, "Читает и пишет", "SQL")
-Rel(legacy, rabbit, "Публикует изменения датчиков As-Is", "AMQP")
 
 LAYOUT_WITH_LEGEND()
 @enduml
