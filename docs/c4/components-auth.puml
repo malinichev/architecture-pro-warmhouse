@@ -1,5 +1,5 @@
 @startuml components-auth
-!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.11.0/C4_Component.puml
+!include vendor/C4_Component.puml
 
 title Компоненты контейнера «Сервис доступа»
 
