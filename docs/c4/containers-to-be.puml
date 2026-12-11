@@ -1,7 +1,7 @@
 @startuml containers-to-be
 !include vendor/C4_Container.puml
 
-title Экосистема «Тёплый дом» — контейнеры (To-Be)
+title Экосистема «Тёплый дом» — контейнеры (как должно быть)
 
 Person(owner, "Владелец дома", "Подключает модули, настраивает сценарии, управляет домом")
 Person(support, "Сотрудник поддержки", "Диагностирует устройства в админке")
@@ -12,7 +12,7 @@ System_Ext(push, "Push-провайдер", "FCM / APNs для уведомле�
 
 Container(web, "Веб-приложение", "React, TypeScript", "Личный кабинет владельца и админка поддержки")
 
-Container(gateway, "API Gateway", "Go, chi, REST + WebSocket", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, агрегация ответов")
+Container(gateway, "Шлюз API", "Go, chi, REST + WebSocket", "Единая точка входа: REST и WebSocket, проверка JWT, лимиты, агрегация ответов")
 
 Container_Boundary(services, "Микросервисы (Go 1.22)") {
   Container(auth, "Сервис доступа", "Go, REST", "Пользователи, вход и JWT, дома, комнаты, роли")
@@ -30,19 +30,21 @@ Rel(partner, gateway, "Публикует модели устройств", "HTT
 
 Rel(web, gateway, "Запросы API и подписка на события", "HTTPS / WSS")
 Rel(gateway, auth, "Проверка токена, дома и права", "HTTP / JSON")
+Rel(device, auth, "Проверяет дом и права при подключении", "HTTP / JSON")
 Rel(gateway, device, "Устройства и команды", "HTTP / JSON")
 Rel(gateway, telemetry, "История и графики", "HTTP / JSON")
 Rel(gateway, automation, "Сценарии", "HTTP / JSON")
+Rel(rabbit, gateway, "События состояния для WebSocket", "AMQP")
 
 Rel(auth, postgres, "Читает и пишет", "SQL")
 Rel(device, postgres, "Читает и пишет", "SQL")
 Rel(telemetry, postgres, "Читает и пишет", "SQL")
 Rel(automation, postgres, "Читает и пишет", "SQL")
 
-Rel(device, rabbit, "Обменивается командами, результатами и телеметрией", "AMQP")
-Rel(telemetry, rabbit, "Читает телеметрию, публикует состояние", "AMQP")
-Rel(automation, rabbit, "Читает события состояния устройств", "AMQP")
-Rel(rabbit, devices, "Доставляет команды и принимает телеметрию", "MQTT")
+BiRel(device, rabbit, "Команды, результаты и телеметрия", "AMQP")
+BiRel(telemetry, rabbit, "Читает телеметрию, публикует состояние", "AMQP")
+Rel(rabbit, automation, "Доставляет события состояния устройств", "AMQP")
+BiRel(rabbit, devices, "Команды устройствам, результаты и телеметрия от устройств", "MQTT")
 Rel(automation, device, "Отправляет команды по сценарию", "HTTP / JSON")
 Rel(web, devices, "Смотрит поток камеры по ссылке из сервиса устройств", "HLS / WebRTC")
 Rel(automation, push, "Отправляет push", "HTTPS / REST")

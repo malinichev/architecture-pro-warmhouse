@@ -144,9 +144,10 @@ channels:
   device.state-changed:
     description: |
       Fanout-exchange изменений состояния. Публикует сервис телеметрии после
-      записи свежего показания; gateway рассылает событие в WebSocket, сервис
-      сценариев проверяет правила. У каждого потребителя своя очередь,
-      привязанная к exchange, поэтому оба получают копию события.
+      записи свежего показания и сервис устройств после подтверждения команды;
+      gateway рассылает событие в WebSocket, сервис сценариев проверяет правила.
+      У каждого потребителя своя очередь, привязанная к exchange, поэтому оба
+      получают копию события.
     servers:
       - rabbitmq
     bindings:
@@ -160,7 +161,7 @@ channels:
           vhost: /
     publish:
       operationId: publishDeviceStateChanged
-      summary: Сервис телеметрии публикует изменение состояния
+      summary: Сервис телеметрии или сервис устройств публикует изменение состояния
       message:
         $ref: '#/components/messages/DeviceStateChanged'
     subscribe:

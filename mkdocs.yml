@@ -16,6 +16,7 @@ theme:
 
 nav:
   - Обзор: index.md
+  - Домены и контексты: domains.md
   - C4-модель: c4.md
   - ER-модель: er.md
   - API: api.md

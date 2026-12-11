@@ -13,10 +13,10 @@ Container_Boundary(aut, "Сервис сценариев — Go") {
   Component(repo, "RulesRepository", "pgx", "Правила, версии, журнал запусков")
 }
 
-ContainerDb(db, "БД сервиса сценариев", "PostgreSQL", "rules, rule_versions, runs")
+ContainerDb(db, "БД сервиса сценариев", "PostgreSQL", "rules, rule_versions, rule_runs")
 ContainerQueue(rabbit, "RabbitMQ", "AMQP", "device.state-changed")
 Container_Ext(device, "Сервис устройств", "Go", "Команды устройствам")
-Container_Ext(gateway, "API Gateway", "Go", "Редактор сценариев")
+Container_Ext(gateway, "Шлюз API", "Go", "Редактор сценариев")
 System_Ext(push_provider, "Push-провайдер", "FCM / APNs", "Доставка уведомлений")
 
 Rel(gateway, api, "Управление сценариями", "HTTP / JSON")

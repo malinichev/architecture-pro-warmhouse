@@ -1,0 +1,40 @@
+@startuml context-map-to-be
+title Карта контекстов DDD — как должно быть
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+[Шлюз API\n(периферийный слой, не домен)] as gw
+
+package "Домен: умный дом" {
+  [Сервис доступа\nauth-service\n(поддерживающий)] as auth
+  [Сервис устройств\ndevice-service\n(основной)] as device
+  [Сервис телеметрии\ntelemetry-service\n(поддерживающий)] as telemetry
+  [Сервис сценариев\nautomation-service\n(поддерживающий)] as automation
+}
+
+[Устройства партнёров\n(MQTT / HTTP)] as devices
+[Push-провайдер] as push
+
+gw --> auth : заказчик — поставщик\n(Customer/Supplier):\nJWT и права
+gw --> device : HTTP / JSON
+gw --> telemetry : HTTP / JSON
+gw --> automation : HTTP / JSON
+device --> auth : проверка дома и прав\n(HTTP, заказчик — поставщик)
+device --> telemetry : общий язык событий\n(Published Language):\ndevice.telemetry (AMQP)
+telemetry --> gw : device.state-changed\n(свежее показание, AMQP)
+telemetry --> automation : device.state-changed\n(свежее показание, AMQP)
+device --> gw : device.state-changed\n(результат команды, AMQP)\n
+device --> automation : device.state-changed\n(результат команды, AMQP)
+automation --> device : команда\n(HTTP)
+device <--> devices : MQTT / адаптеры\n(антикоррупционный слой (ACL) на топик)
+automation --> push : HTTPS
+
+note bottom of device
+  Антикоррупционный слой (ACL)
+  для протоколов партнёров:
+  новый протокол — новый адаптер,
+  ядро контекста не меняется.
+end note
+
+@enduml

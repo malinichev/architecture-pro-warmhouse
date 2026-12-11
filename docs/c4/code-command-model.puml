@@ -3,7 +3,7 @@
 skinparam classAttributeIconSize 0
 skinparam shadowing false
 
-title C4 Code: модель команды в сервисе устройств (Go)
+title C4, уровень кода: модель команды в сервисе устройств (Go)
 
 package "internal/device/domain" as domain {
   enum CommandStatus <<string>> {

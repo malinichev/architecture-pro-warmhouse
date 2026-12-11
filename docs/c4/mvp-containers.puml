@@ -18,6 +18,7 @@ System_Boundary(mvp, "Стенд MVP в docker-compose") {
 Rel(owner, monolith, "REST /api/v1/sensors, /api/v1/devices", "HTTP/JSON")
 Rel(monolith, db, "Читает и пишет датчики", "SQL")
 Rel(monolith, telemetry, "Свежее показание датчика", "HTTP/JSON")
+Rel(monolith, temperature, "Запасной путь при сбое телеметрии", "HTTP/JSON")
 Rel(monolith, device, "Проксирует запросы к устройствам", "HTTP/JSON")
 Rel(device, monolith, "Импортирует датчики (sync)", "HTTP/JSON")
 Rel(telemetry, device, "Список устройств", "HTTP/JSON")

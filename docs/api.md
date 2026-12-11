@@ -32,7 +32,7 @@
 | `device.command` | очередь AMQP | сервис устройств | MQTT-транспорт |
 | `device.result` | очередь AMQP | MQTT-транспорт | сервис устройств |
 | `device.telemetry` | очередь AMQP | MQTT-транспорт | сервис телеметрии |
-| `device.state-changed` | fanout-exchange AMQP | сервис телеметрии | gateway и сервис сценариев |
+| `device.state-changed` | fanout-exchange AMQP | сервис устройств и сервис телеметрии | gateway и сервис сценариев |
 | `home/{householdId}/{deviceId}/cmd` | MQTT-топик | MQTT-транспорт | устройство |
 | `home/{householdId}/{deviceId}/state` | MQTT-топик | устройство | MQTT-транспорт |
 

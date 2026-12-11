@@ -1,0 +1,28 @@
+@startuml context-map-as-is
+title Карта контекстов DDD — как есть
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+package "Домен: управление отоплением и микроклиматом дома" {
+  [Реестр датчиков\n(поддерживающий)] as registry
+  [Текущие показания\n(поддерживающий)] as readings
+  [Состояние устройства\n(основной, в коде не выделен)] as state
+}
+
+[Монтаж и привязка\n(вне системы)] as install
+[Веб-интерфейс\n(клиент компании)] as web
+[temperature-api\n(внешний поставщик)] as temp
+
+registry <--> readings : общее ядро\n(Shared Kernel):\nобщая модель Sensor\nи таблица sensors
+state --> registry : общая таблица sensors,\nотдельного контракта нет
+install --> registry : ручная регистрация\nчерез API монолита
+web --> registry : HTTP/JSON:\nсписок датчиков,\nкоманды, показания
+readings --> temp : подчинение чужой модели\n(Conformist):\nHTTP GET /temperature\nбез антикоррупционного слоя (ACL)
+
+note bottom of registry
+  Все контексты работают в одном процессе.
+  Границы не выражены: одна таблица, одна модель.
+end note
+
+@enduml

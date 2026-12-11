@@ -14,7 +14,7 @@ Container_Boundary(tel, "Сервис телеметрии — Go") {
 
 ContainerDb(db, "БД телеметрии", "PostgreSQL", "readings (партиции по месяцам), daily_stats")
 ContainerQueue(rabbit, "RabbitMQ", "AMQP", "device.telemetry, device.state-changed")
-Container_Ext(gateway, "API Gateway", "Go", "Клиентские запросы")
+Container_Ext(gateway, "Шлюз API", "Go", "Клиентские запросы")
 
 Rel(rabbit, consumer, "Сообщения телеметрии", "AMQP")
 Rel(consumer, ingest, "Передаёт показание", "in-process")

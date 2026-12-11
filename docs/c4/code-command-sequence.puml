@@ -4,18 +4,18 @@ skinparam sequenceMessageAlign center
 skinparam responseMessageBelowArrow true
 skinparam shadowing false
 
-title C4 Code: выполнение команды управления устройством (Go)
+title C4, уровень кода: выполнение команды управления устройством (Go)
 
 actor "Владелец\n(веб-приложение)" as user
-participant "API Gateway" as gw
+participant "Шлюз API" as gw
 participant "CommandsService\n(сервис устройств)" as cmd
 participant "CatalogService\n(сервис устройств)" as cat
 database "PostgreSQL" as db
-queue "RabbitMQ\n(AMQP)" as rmq
+queue "RabbitMQ\n(AMQP + MQTT)" as rmq
 participant "MqttTransport\n(сервис устройств)" as mqtt
 participant "Устройство" as dev
 participant "ResultsConsumer\n(сервис устройств)" as res
-participant "WSHub\n(API Gateway)" as ws
+participant "WSHub\n(Шлюз API)" as ws
 
 user -> gw : POST /v1/devices/{id}/commands\nIdempotency-Key: 7f3c…\n{capability:"switch", value:"on"}
 activate gw
@@ -37,13 +37,15 @@ deactivate cmd
 gw --> user : 202 Accepted
 deactivate gw
 
-rmq -> mqtt : consume "device.command"
+rmq -> mqtt : consume "device.command" (AMQP)
 activate mqtt
-mqtt -> dev : MQTT publish home/{household}/{device}/cmd
+mqtt -> rmq : MQTT publish home/{household}/{device}/cmd
+rmq -> dev : MQTT deliver
 activate dev
-dev --> mqtt : ack + reported state
+dev --> rmq : MQTT ack + reported state
 deactivate dev
-mqtt -> rmq : publish "device.result" {commandId, status:"ACKED"}
+rmq -> mqtt : MQTT state/result
+mqtt -> rmq : publish "device.result" {commandId, status:"ACKED"} (AMQP)
 deactivate mqtt
 
 rmq -> res : consume "device.result"

@@ -13,6 +13,7 @@
 
 | Раздел | Что внутри |
 | --- | --- |
+| [Домены и контексты](domains.md) | DDD context maps As-Is и To-Be, типы связей между контекстами |
 | [C4-модель](c4.md) | Контекст As-Is и To-Be, контейнеры, компоненты четырёх сервисов, три диаграммы уровня кода |
 | [ER-модель](er.md) | Логическая модель экосистемы и физические модели по базам четырёх сервисов |
 | [API](api.md) | Пять REST-эндпоинтов, асинхронные события, ссылки на OpenAPI и AsyncAPI |
@@ -25,12 +26,12 @@
 ├── Project_template       # копия ответов для ревьюера
 ├── docs/
 │   ├── index.md           # эта страница
-│   ├── c4.md, er.md, api.md
+│   ├── domains.md, c4.md, er.md, api.md
 │   ├── c4/                # исходники .puml и отрендеренные .svg
 │   │   └── vendor/        # локальная копия шаблонов C4-PlantUML 2.11.0
 │   ├── er/                # исходники .puml и отрендеренные .svg
 │   └── api/               # openapi.yaml, asyncapi.yaml, openapi.html
-├── apps/                  # монолит, temperature-api, docker-compose
+├── apps/                  # монолит, temperature-api, device-service, telemetry-service, docker-compose
 ├── mkdocs.yml
 └── Makefile               # сборка документации и проверки
 ```
