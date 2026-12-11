@@ -18,14 +18,39 @@ import (
 type SensorHandler struct {
 	DB                 *db.DB
 	TemperatureService *services.TemperatureService
+	// TelemetryService необязателен: если он задан, свежие показания
+	// читаются из сервиса телеметрии, а temperature-api остаётся запасным
+	// источником на время перехода.
+	TelemetryService *services.TelemetryService
 }
 
 // NewSensorHandler creates a new SensorHandler
-func NewSensorHandler(db *db.DB, temperatureService *services.TemperatureService) *SensorHandler {
+func NewSensorHandler(
+	db *db.DB,
+	temperatureService *services.TemperatureService,
+	telemetryService *services.TelemetryService,
+) *SensorHandler {
 	return &SensorHandler{
 		DB:                 db,
 		TemperatureService: temperatureService,
+		TelemetryService:   telemetryService,
 	}
+}
+
+// readTemperature возвращает свежее показание датчика.
+//
+// Сначала используется сервис телеметрии, затем — прямое обращение к
+// temperature-api. Запасной путь нужен, чтобы монолит продолжал работать,
+// пока микросервис не готов или недоступен.
+func (h *SensorHandler) readTemperature(sensorID string) (*services.TemperatureResponse, error) {
+	if h.TelemetryService != nil {
+		data, err := h.TelemetryService.GetLatestByID(sensorID)
+		if err == nil {
+			return data, nil
+		}
+		log.Printf("Telemetry service failed for sensor %s, falling back: %v", sensorID, err)
+	}
+	return h.TemperatureService.GetTemperatureByID(sensorID)
 }
 
 // RegisterRoutes registers the sensor routes
@@ -53,7 +78,7 @@ func (h *SensorHandler) GetSensors(c *gin.Context) {
 	// Update temperature sensors with real-time data from the external API
 	for i, sensor := range sensors {
 		if sensor.Type == models.Temperature {
-			tempData, err := h.TemperatureService.GetTemperatureByID(fmt.Sprintf("%d", sensor.ID))
+			tempData, err := h.readTemperature(fmt.Sprintf("%d", sensor.ID))
 			if err == nil {
 				// Update sensor with real-time data
 				sensors[i].Value = tempData.Value
@@ -85,7 +110,7 @@ func (h *SensorHandler) GetSensorByID(c *gin.Context) {
 
 	// If this is a temperature sensor, fetch real-time data from the temperature API
 	if sensor.Type == models.Temperature {
-		tempData, err := h.TemperatureService.GetTemperatureByID(fmt.Sprintf("%d", sensor.ID))
+		tempData, err := h.readTemperature(fmt.Sprintf("%d", sensor.ID))
 		if err == nil {
 			// Update sensor with real-time data
 			sensor.Value = tempData.Value

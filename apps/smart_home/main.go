@@ -32,6 +32,14 @@ func main() {
 	temperatureService := services.NewTemperatureService(temperatureAPIURL)
 	log.Printf("Temperature service initialized with API URL: %s\n", temperatureAPIURL)
 
+	// Telemetry service becomes the primary source of fresh readings when
+	// configured; temperature-api stays as a fallback during the migration.
+	var telemetryService *services.TelemetryService
+	if telemetryAPIURL := getEnv("TELEMETRY_SERVICE_URL", ""); telemetryAPIURL != "" {
+		telemetryService = services.NewTelemetryService(telemetryAPIURL)
+		log.Printf("Telemetry service initialized with API URL: %s\n", telemetryAPIURL)
+	}
+
 	// Initialize router
 	router := gin.Default()
 
@@ -46,8 +54,16 @@ func main() {
 	apiRoutes := router.Group("/api/v1")
 
 	// Register sensor routes
-	sensorHandler := handlers.NewSensorHandler(database, temperatureService)
+	sensorHandler := handlers.NewSensorHandler(database, temperatureService, telemetryService)
 	sensorHandler.RegisterRoutes(apiRoutes)
+
+	// Device endpoints are served by the new microservice; the monolith only
+	// proxies them so existing clients keep the same entry point.
+	if deviceServiceURL := getEnv("DEVICE_SERVICE_URL", ""); deviceServiceURL != "" {
+		deviceHandler := handlers.NewDeviceHandler(deviceServiceURL)
+		deviceHandler.RegisterRoutes(apiRoutes)
+		log.Printf("Device service proxy initialized with API URL: %s\n", deviceServiceURL)
+	}
 
 	// Start server
 	srv := &http.Server{

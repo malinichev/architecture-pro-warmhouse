@@ -4,7 +4,7 @@ ASYNCAPI ?= @asyncapi/cli@3.2.0
 MKDOCS ?= mkdocs
 NPM_CACHE ?= $(CURDIR)/.cache/npm
 
-.PHONY: help answers answers-check diagrams diagrams-check contracts docs-build docs-serve check
+.PHONY: help answers answers-check diagrams diagrams-check contracts docs-build docs-serve services-test check
 
 help:
 	@printf '%s\n' \
@@ -16,6 +16,7 @@ help:
 		'  make contracts       проверить OpenAPI и AsyncAPI' \
 		'  make docs-build      собрать сайт MkDocs в site/' \
 		'  make docs-serve      локальный сервер http://127.0.0.1:8000' \
+		'  make services-test   тесты device-service, telemetry-service и монолита' \
 		'  make check           контракты + SVG + сборка сайта'
 
 answers:
@@ -45,5 +46,13 @@ docs-build:
 
 docs-serve:
 	$(MKDOCS) serve
+
+services-test:
+	cd apps/device-service && ./run-tests.sh
+	cd apps/telemetry-service && ./run-tests.sh
+	cd apps/smart_home && \
+		GOCACHE=$(CURDIR)/.cache/go-build \
+		GOMODCACHE=$(CURDIR)/.cache/gomod \
+		go test ./...
 
 check: answers-check contracts diagrams-check docs-build

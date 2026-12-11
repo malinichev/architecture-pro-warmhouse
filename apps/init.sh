@@ -69,9 +69,43 @@ if ! curl -fsS http://localhost:8080/health > /dev/null 2>&1; then
   exit 1
 fi
 
+# Wait for the device service (MVP, task 6)
+for i in {1..30}; do
+  if curl -fsS http://localhost:8082/health > /dev/null 2>&1; then
+    echo "Device service is ready!"
+    break
+  fi
+  echo "Waiting for the device service to start... ($i/30)"
+  sleep 1
+done
+
+if ! curl -fsS http://localhost:8082/health > /dev/null 2>&1; then
+  echo "Error: the device service did not start within the expected time."
+  echo "Check the logs with: ${COMPOSE[*]} logs device-service"
+  exit 1
+fi
+
+# Wait for the telemetry service (MVP, task 6)
+for i in {1..30}; do
+  if curl -fsS http://localhost:8083/health > /dev/null 2>&1; then
+    echo "Telemetry service is ready!"
+    break
+  fi
+  echo "Waiting for the telemetry service to start... ($i/30)"
+  sleep 1
+done
+
+if ! curl -fsS http://localhost:8083/health > /dev/null 2>&1; then
+  echo "Error: the telemetry service did not start within the expected time."
+  echo "Check the logs with: ${COMPOSE[*]} logs telemetry-service"
+  exit 1
+fi
+
 echo "All services are up and running!"
 echo "The API is available at http://localhost:8080"
 echo "The temperature API is available at http://localhost:8081"
+echo "The device service is available at http://localhost:8082"
+echo "The telemetry service is available at http://localhost:8083"
 echo ""
 echo "To view logs, run: ${COMPOSE[*]} logs -f"
 echo "To stop the services, run: ${COMPOSE[*]} down"
