@@ -1,2 +1,11 @@
 .DS_Store
 .idea/
+site/
+.cache/
+
+# Локальная сборка Java-тестов
+apps/telemetry-service/build/
+
+# Python
+__pycache__/
+*.pyc

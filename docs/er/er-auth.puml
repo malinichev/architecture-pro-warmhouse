@@ -1,0 +1,83 @@
+@startuml er-auth
+title Сервис доступа — физическая ER-модель
+
+hide circle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam defaultFontSize 11
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #4A5568
+  HeaderBackgroundColor #EDF2F7
+}
+
+entity "users" as users {
+  * id : uuid <<PK>>
+  --
+  * email : citext <<UQ>>
+  * password_hash : text
+  * display_name : text
+  * status : user_status
+  locale : text
+  * created_at : timestamptz
+  * updated_at : timestamptz
+  last_login_at : timestamptz
+}
+
+entity "sessions" as sessions {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * refresh_token_hash : text <<UQ>>
+  user_agent : text
+  ip : inet
+  * expires_at : timestamptz
+  revoked_at : timestamptz
+  * created_at : timestamptz
+}
+
+entity "households" as households {
+  * id : uuid <<PK>>
+  --
+  * owner_id : uuid <<FK>>
+  * name : text
+  address : text
+  * timezone : text
+  * created_at : timestamptz
+  * updated_at : timestamptz
+  archived_at : timestamptz
+}
+
+entity "rooms" as rooms {
+  * id : uuid <<PK>>
+  --
+  * household_id : uuid <<FK>>
+  * name : text
+  floor : smallint
+  * sort_order : smallint
+  * created_at : timestamptz
+}
+
+entity "household_members" as members {
+  * household_id : uuid <<PK,FK>>
+  * user_id : uuid <<PK,FK>>
+  --
+  * role : member_role
+  invited_by : uuid <<FK>>
+  * joined_at : timestamptz
+}
+
+users ||--o{ sessions : "владеет сессиями"
+users ||--o{ households : "владеет домами"
+users ||--o{ members : "участвует"
+households ||--o{ members : "даёт доступ"
+households ||--o{ rooms : "содержит комнаты"
+
+legend right
+  **PK** — первичный ключ, **FK** — внешний ключ, **UQ** — уникальный индекс.
+  Все связи на диаграмме — физические FK внутри одной БД сервиса.
+endlegend
+
+@enduml

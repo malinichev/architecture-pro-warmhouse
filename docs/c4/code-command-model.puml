@@ -1,0 +1,122 @@
+@startuml code-command-model
+!theme plain
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+
+title C4, уровень кода: модель команды в сервисе устройств (Go)
+
+package "internal/device/domain" as domain {
+  enum CommandStatus <<string>> {
+    ACCEPTED
+    DISPATCHED
+    ACKED
+    COMPLETED
+    FAILED
+  }
+
+  class Command <<struct>> {
+    - ID CommandID
+    - DeviceID string
+    - HouseholdID string
+    - Capability string
+    - Value any
+    - RequestID string
+    - Status CommandStatus
+    - Attempts int
+    - Deadline time.Time
+    - CreatedAt time.Time
+    + Accept(now time.Time) error
+    + MarkDispatched(now time.Time) error
+    + ApplyResult(state DeviceState) error
+    + CanRetry(now time.Time) bool
+  }
+
+  class DeviceState <<struct>> {
+    - DeviceID string
+    - Desired map[string]any
+    - Reported map[string]any
+    - UpdatedAt time.Time
+    + Reconcile(reported map[string]any) bool
+    + IsInSync() bool
+  }
+
+  class CommandID <<value object>> {
+    + Value string
+  }
+}
+
+package "internal/device/app" as app {
+  class CommandsService <<use case>> {
+    - commands CommandRepository
+    - idempotency IdempotencyStore
+    - catalog CatalogService
+    - publisher CommandPublisher
+    - clock Clock
+    + Send(ctx context.Context, req SendCommandRequest) (CommandID, error)
+    + OnResult(ctx context.Context, evt CommandResultEvent) error
+  }
+
+  interface CommandRepository <<port>> {
+    + Save(ctx context.Context, c Command) error
+    + FindByID(ctx context.Context, id CommandID) (Command, error)
+    + FindExpired(ctx context.Context, now time.Time) ([]Command, error)
+    + SaveState(ctx context.Context, s DeviceState) error
+  }
+
+  interface IdempotencyStore <<port>> {
+    + Acquire(ctx context.Context, key string) (bool, error)
+  }
+
+  interface CommandPublisher <<port>> {
+    + Publish(ctx context.Context, c Command) error
+  }
+
+  interface Clock <<port>> {
+    + Now() time.Time
+  }
+
+  class CatalogService <<application service>> {
+    + GetCapabilities(ctx context.Context, deviceID string) (Capabilities, error)
+  }
+}
+
+package "internal/device/adapters" as adapters {
+  class PostgresCommandRepository
+  class PostgresIdempotencyStore
+  class AMQPCommandPublisher
+  class SystemClock
+}
+
+package "internal/device/api" as api {
+  class DevicesHandler <<HTTP>>
+  class ResultsConsumer <<AMQP consumer>>
+  class RetryWorker <<cron>>
+  class SendCommandRequest <<struct>>
+}
+
+DevicesHandler ..> CommandsService : вызывает
+DevicesHandler ..> SendCommandRequest
+CommandsService ..> Command : создаёт
+CommandsService --> CommandRepository
+CommandsService --> IdempotencyStore
+CommandsService --> CommandPublisher
+CommandsService --> CatalogService
+CommandsService --> Clock
+Command --> CommandStatus
+Command --> DeviceState
+ResultsConsumer ..> CommandsService : OnResult
+RetryWorker ..> CommandRepository : FindExpired
+RetryWorker ..> CommandsService : повтор
+PostgresCommandRepository ..|> CommandRepository
+PostgresIdempotencyStore ..|> IdempotencyStore
+AMQPCommandPublisher ..|> CommandPublisher
+SystemClock ..|> Clock
+
+note bottom of Command
+  Инварианты:
+  • статус меняется только вперёд;
+  • не больше трёх попыток, иначе FAILED;
+  • после deadline команда не отправляется.
+end note
+
+@enduml

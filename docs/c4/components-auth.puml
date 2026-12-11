@@ -1,0 +1,32 @@
+@startuml components-auth
+!include vendor/C4_Component.puml
+
+title Компоненты контейнера «Сервис доступа»
+
+Container_Boundary(auth, "Сервис доступа — Go") {
+  Component(authctrl, "AuthHandler", "net/http, go-playground/validator", "Регистрация, вход, refresh и выход")
+  Component(authsvc, "AuthService", "argon2id, golang-jwt", "Проверка пароля, выпуск и обновление токенов, отзыв сессии")
+  Component(users, "UsersService", "Go", "Профиль пользователя, e-mail, статус")
+  Component(houses, "HousesService", "Go", "Дома, комнаты, участники и приглашения")
+  Component(access, "AccessService", "Go", "Роли owner и member, проверка права на объект дома")
+  Component(mail, "MailService", "net/smtp", "Письмо-приглашение в дом")
+  Component(repo, "Репозитории", "pgx", "Доступ к users, sessions, households, rooms, household_members")
+}
+
+ContainerDb(db, "БД сервиса доступа", "PostgreSQL", "users, sessions, households, rooms, household_members")
+Container_Ext(gateway, "Шлюз API", "Go", "Клиентские запросы")
+
+Rel(gateway, authctrl, "Вход, регистрация, дома", "HTTP / JSON")
+Rel(authctrl, authsvc, "Делегирует вход и токены", "in-process")
+Rel(authctrl, users, "Профиль", "in-process")
+Rel(authctrl, houses, "Дома и комнаты", "in-process")
+Rel(authctrl, access, "Проверяет права", "in-process")
+Rel(authsvc, users, "Читает пользователя", "in-process")
+Rel(users, repo, "Читает и пишет", "in-process")
+Rel(houses, repo, "Читает и пишет", "in-process")
+Rel(access, repo, "Читает роли", "in-process")
+Rel(repo, db, "SQL", "SQL")
+Rel(houses, mail, "Отправляет приглашение", "in-process")
+
+LAYOUT_WITH_LEGEND()
+@enduml

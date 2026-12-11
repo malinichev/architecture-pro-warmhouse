@@ -1,0 +1,14 @@
+{
+  "name": "temperature-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Random temperature API for the smart_home monolith",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

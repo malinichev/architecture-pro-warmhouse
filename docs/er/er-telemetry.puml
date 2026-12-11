@@ -1,0 +1,63 @@
+@startuml er-telemetry
+title Сервис телеметрии — физическая ER-модель
+
+hide circle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam defaultFontSize 11
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #4A5568
+  HeaderBackgroundColor #EAF8F1
+}
+
+entity "readings\n(партиции по месяцам)" as readings {
+  * id : bigserial <<PK>>
+  --
+  * device_id : uuid <<лог.>>
+  * household_id : uuid <<лог.>>
+  * metric : text
+  * value : numeric(12,3)
+  * unit : text
+  * recorded_at : timestamptz <<PK, партиция>>
+  * received_at : timestamptz
+}
+
+entity "daily_stats" as daily_stats {
+  * device_id : uuid <<PK, лог.>>
+  * metric : text <<PK>>
+  * day : date <<PK>>
+  --
+  * min_value : numeric(12,3)
+  * max_value : numeric(12,3)
+  * avg_value : numeric(12,3)
+  * samples : integer
+}
+
+entity "devices\n(сервис устройств)" as ext_devices <<внешняя>> {
+  * id : uuid <<PK>>
+}
+
+entity "households\n(сервис доступа)" as ext_households <<внешняя>> {
+  * id : uuid <<PK>>
+}
+
+ext_devices ||..o{ readings : "device_id (лог.)"
+ext_households ||..o{ readings : "household_id (лог.)"
+ext_devices ||..o{ daily_stats : "device_id (лог.)"
+
+note bottom of daily_stats
+  Строится заданием RetentionJob по readings:
+  физического FK между таблицами нет,
+  агрегат пересчитывается идемпотентно.
+end note
+
+legend right
+  **PK** — первичный ключ, **лог.** — ссылка на чужой сервис.
+  Чужих FK в БД телеметрии нет: идентификаторы приходят
+  в сообщении device.telemetry и проверяются приложением.
+endlegend
+
+@enduml

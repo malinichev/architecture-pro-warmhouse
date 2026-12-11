@@ -1,0 +1,1749 @@
+openapi: 3.0.3
+
+info:
+  title: Экосистема «Тёплый дом» — REST API
+  version: 1.0.0
+  description: |
+    Клиентский REST-контракт экосистемы «Тёплый дом» (To-Be). Все запросы
+    проходят через API Gateway, который проверяет JWT, права на дом и
+    проксирует вызов в нужный микросервис. Внутри доверенной сети сервисы
+    получают проверенный контекст в заголовках `X-User-Id` и `X-Household-Id`
+    и не доверяют идентификаторам из тела запроса.
+
+    Контракт описывает пять эндпоинтов, которые покрывают все четыре сервиса
+    и ключевые сценарии: вход, самостоятельное подключение устройства,
+    отправку команды, чтение истории телеметрии и создание сценария.
+
+    Общие правила:
+
+    * формат данных — JSON (`application/json`), ошибки — `application/problem+json` (RFC 7807);
+    * идентификаторы — UUID v4; время — ISO 8601 UTC (`2026-01-15T09:30:00Z`);
+    * аутентификация — `Authorization: Bearer <JWT>`, кроме `POST /auth/login`;
+    * идемпотентность записи — заголовок `Idempotency-Key` (UUID), повтор с тем же ключом
+      возвращает тот же результат и не создаёт вторую сущность;
+    * трассировка — заголовок `X-Request-Id`: gateway принимает клиентский или
+      генерирует новый и передаёт его по всей цепочке вызовов;
+    * лимиты — 100 запросов в минуту на пользователя; при превышении возвращается `429`
+      и заголовок `Retry-After`.
+  contact:
+    name: Команда «Тёплый дом»
+    email: api@warmhouse.ru
+  license:
+    name: Proprietary
+    url: https://warmhouse.ru/legal/api-license
+
+servers:
+  - url: https://api.warmhouse.ru/v1
+    description: Продакшен — единая точка входа через API Gateway
+  - url: http://localhost:8080/v1
+    description: Локальный запуск из docker-compose
+
+tags:
+  - name: Auth
+    description: |
+      Сервис доступа (`auth-service`). Владелец пользователей, домов и ролей.
+      Остальные сервисы доверяют выданному JWT и не хранят пароли.
+  - name: Devices
+    description: |
+      Сервис устройств (`device-service`). Каталог моделей партнёров, реестр
+      устройств и самостоятельное подключение по claim-коду.
+  - name: Commands
+    description: |
+      Сервис устройств (`device-service`). Конвейер команд: проверка
+      capabilities, идемпотентность, публикация в `device.command` и доставка
+      на устройство по MQTT.
+  - name: Telemetry
+    description: |
+      Сервис телеметрии (`telemetry-service`). История показаний из
+      партиционированной таблицы `readings` и готовые агрегаты для графиков.
+  - name: Automation
+    description: |
+      Сервис сценариев (`automation-service`). Правила «если — то»,
+      расписания и действия над устройствами.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      operationId: login
+      summary: Вход и выдача JWT
+      description: |
+        Проверяет e-mail и пароль, возвращает пару токенов и профиль с домами
+        пользователя. Gateway использует список `households` из access-токена,
+        чтобы проверять права на путь `/households/{householdId}/...`.
+
+        Пароль проверяется по хэшу Argon2id; сам пароль и его хэш в ответ не
+        попадают. Refresh-токен хранится в сервисе доступа в виде хэша и может
+        быть отозван.
+      security: []
+      x-service: auth-service
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              owner:
+                summary: Вход владельца дома
+                value:
+                  email: owner@example.com
+                  password: S3cret-pass
+      responses:
+        '200':
+          description: Аутентификация успешна, токены выданы
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                success:
+                  summary: Успешный вход
+                  value:
+                    accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3YzFh...
+                    refreshToken: 9f2c4e1a-6b7d-4f3e-9a21-5c8d0e7b1a44
+                    tokenType: Bearer
+                    expiresIn: 900
+                    user:
+                      id: 7c1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8
+                      email: owner@example.com
+                      displayName: Анна Петрова
+                      locale: ru-RU
+                      households:
+                        - id: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+                          name: Дом в Сосновке
+                          role: owner
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Неверный e-mail или пароль
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidCredentials:
+                  summary: Учётные данные не подходят
+                  value:
+                    type: https://docs.warmhouse.ru/errors/invalid-credentials
+                    title: Неверный e-mail или пароль
+                    status: 401
+                    detail: Проверьте раскладку и регистр символов в пароле.
+                    instance: /v1/auth/login
+                    code: INVALID_CREDENTIALS
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '423':
+          description: Учётная запись заблокирована
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                blocked:
+                  summary: Пользователь заблокирован
+                  value:
+                    type: https://docs.warmhouse.ru/errors/account-blocked
+                    title: Учётная запись заблокирована
+                    status: 423
+                    detail: Обратитесь в поддержку, чтобы восстановить доступ.
+                    instance: /v1/auth/login
+                    code: ACCOUNT_BLOCKED
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /households/{householdId}/devices/claim:
+    post:
+      tags:
+        - Devices
+      operationId: claimDevice
+      summary: Подключить устройство по claim-коду
+      description: |
+        Сценарий самообслуживания: пользователь вводит одноразовый код из
+        комплекта, сервис устройств проверяет код и модель, создаёт устройство
+        в доме и переводит его в статус `active`. Выезд специалиста не нужен.
+
+        Операция одноразовая: код атомарно переводится из `issued` в
+        `activated`, поэтому повторный запрос с тем же кодом возвращает `409`.
+        Сервис устройств синхронно спрашивает сервис доступа, существует ли дом
+        и есть ли у пользователя право на него.
+
+        После активации устройство подключается к MQTT, а его состояние
+        приходит в `reported_state`. Первое показание появится в истории
+        телеметрии.
+      x-service: device-service
+      parameters:
+        - $ref: '#/components/parameters/HouseholdId'
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClaimRequest'
+            examples:
+              heatingRelay:
+                summary: Подключение реле отопления
+                value:
+                  claimCode: WH-7K3M-9QZ2
+                  roomId: 2f6d8a41-9c3b-4e5f-8a7d-1b2c3d4e5f60
+                  name: Реле отопления в гостиной
+              camera:
+                summary: Подключение камеры без комнаты
+                value:
+                  claimCode: WH-2B8N-4TX7
+                  name: Камера у входа
+      responses:
+        '201':
+          description: Устройство создано и активировано
+          headers:
+            Location:
+              description: Ссылка на созданное устройство
+              schema:
+                type: string
+                format: uri
+                example: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimResponse'
+              examples:
+                activated:
+                  summary: Реле активировано
+                  value:
+                    device:
+                      id: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                      householdId: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+                      roomId: 2f6d8a41-9c3b-4e5f-8a7d-1b2c3d4e5f60
+                      model:
+                        id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+                        vendor: PartnerTech
+                        modelCode: PT-RELAY-2
+                        name: Реле отопления PartnerTech 2 канала
+                        protocol: mqtt
+                        capabilities:
+                          - switch
+                        kitSku: KIT-HEAT-01
+                        isActive: true
+                      serialNumber: PT-RELAY-2-004821
+                      name: Реле отопления в гостиной
+                      status: active
+                      state:
+                        desired:
+                          switch: 'off'
+                        reported:
+                          switch: 'off'
+                        updatedAt: '2026-01-15T09:31:02Z'
+                      firmwareVersion: 1.4.2
+                      online: true
+                      lastSeenAt: '2026-01-15T09:31:02Z'
+                      createdAt: '2026-01-15T09:31:02Z'
+                      updatedAt: '2026-01-15T09:31:02Z'
+                    claim:
+                      code: WH-7K3M-9QZ2
+                      activatedAt: '2026-01-15T09:31:02Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: У пользователя нет доступа к этому дому
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                forbidden:
+                  summary: Чужой дом
+                  value:
+                    type: https://docs.warmhouse.ru/errors/household-forbidden
+                    title: Нет доступа к дому
+                    status: 403
+                    detail: Пользователь не является участником этого дома.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+                    code: HOUSEHOLD_FORBIDDEN
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '404':
+          description: Claim-код не найден
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                unknownCode:
+                  summary: Кода нет в каталоге
+                  value:
+                    type: https://docs.warmhouse.ru/errors/claim-code-not-found
+                    title: Claim-код не найден
+                    status: 404
+                    detail: Проверьте код на упаковке — он состоит из трёх групп по четыре символа.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+                    code: CLAIM_CODE_NOT_FOUND
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '409':
+          description: Код уже активирован
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                alreadyActivated:
+                  summary: Повторная активация
+                  value:
+                    type: https://docs.warmhouse.ru/errors/claim-code-used
+                    title: Код уже использован
+                    status: 409
+                    detail: Этот код активировал устройство 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+                    code: CLAIM_CODE_USED
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '410':
+          description: Срок действия кода истёк или код отозван
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                expired:
+                  summary: Истёк срок действия
+                  value:
+                    type: https://docs.warmhouse.ru/errors/claim-code-expired
+                    title: Срок действия кода истёк
+                    status: 410
+                    detail: Запросите новый код у продавца или в поддержке.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+                    code: CLAIM_CODE_EXPIRED
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '422':
+          description: Код валиден, но подключение невозможно
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                modelInactive:
+                  summary: Модель снята с продажи
+                  value:
+                    type: https://docs.warmhouse.ru/errors/model-inactive
+                    title: Модель недоступна для подключения
+                    status: 422
+                    detail: Модель PT-RELAY-1 снята с поддержки, обратитесь в поддержку.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/devices/claim
+                    code: MODEL_INACTIVE
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /devices/{deviceId}/commands:
+    post:
+      tags:
+        - Commands
+      operationId: sendCommand
+      summary: Отправить команду устройству
+      description: |
+        Принимает команду и возвращает `202 Accepted` сразу после записи в
+        журнал `commands` и публикации в очередь `device.command`. Результат
+        доставки приходит асинхронно: сервис устройств обновляет
+        `reported_state` и публикует `device.state-changed`, а gateway отдаёт
+        его в WebSocket-канал клиента.
+
+        Команда идемпотентна по паре `(device_id, request_id)`, где
+        `request_id` — значение заголовка `Idempotency-Key`. Повтор с тем же
+        ключом возвращает `202` и тот же `commandId`, вторая команда не
+        создаётся. Повтор с тем же ключом и другим телом — `409`.
+
+        Перед принятием команды сервис проверяет, что capability входит в
+        набор возможностей модели устройства. Неизвестная capability —
+        `422`, а не `400`: тело запроса корректно, но операция неприменима к
+        этому устройству.
+      x-service: device-service
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandRequest'
+            examples:
+              switchOn:
+                summary: Включить свет
+                value:
+                  capability: switch
+                  value: 'on'
+              targetTemperature:
+                summary: Задать температуру
+                value:
+                  capability: temperature
+                  value: 22.5
+                  ttlSeconds: 30
+              lockGate:
+                summary: Запереть ворота
+                value:
+                  capability: lock
+                  value: locked
+      responses:
+        '202':
+          description: Команда принята в обработку
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandAccepted'
+              examples:
+                accepted:
+                  summary: Команда в очереди
+                  value:
+                    commandId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+                    deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                    status: ACCEPTED
+                    acceptedAt: '2026-01-15T09:35:10Z'
+                    deadlineAt: '2026-01-15T09:35:40Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Устройство не найдено
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                deviceNotFound:
+                  summary: Устройства нет
+                  value:
+                    type: https://docs.warmhouse.ru/errors/device-not-found
+                    title: Устройство не найдено
+                    status: 404
+                    detail: Устройство с таким идентификатором не зарегистрировано.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                    code: DEVICE_NOT_FOUND
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '409':
+          description: Конфликт идемпотентности или состояние устройства
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                idempotencyConflict:
+                  summary: Тот же ключ с другим телом
+                  value:
+                    type: https://docs.warmhouse.ru/errors/idempotency-conflict
+                    title: Ключ идемпотентности уже использован
+                    status: 409
+                    detail: С этим Idempotency-Key ранее отправлена другая команда.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+                deviceOffline:
+                  summary: Устройство не на связи
+                  value:
+                    type: https://docs.warmhouse.ru/errors/device-offline
+                    title: Устройство не в сети
+                    status: 409
+                    detail: Устройство не выходило на связь с 2026-01-14T18:02:11Z.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                    code: DEVICE_OFFLINE
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '422':
+          description: Capability не поддерживается моделью устройства
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                unsupportedCapability:
+                  summary: Команда неприменима
+                  value:
+                    type: https://docs.warmhouse.ru/errors/capability-not-supported
+                    title: Устройство не поддерживает эту команду
+                    status: 422
+                    detail: Модель PT-RELAY-2 поддерживает только switch.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                    code: CAPABILITY_NOT_SUPPORTED
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+                    errors:
+                      - field: capability
+                        message: Допустимые значения — switch.
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Очередь команд недоступна
+          headers:
+            Retry-After:
+              description: Через сколько секунд повторить запрос
+              schema:
+                type: integer
+                example: 5
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                queueUnavailable:
+                  summary: RabbitMQ недоступен
+                  value:
+                    type: https://docs.warmhouse.ru/errors/queue-unavailable
+                    title: Очередь команд временно недоступна
+                    status: 503
+                    detail: Команда не принята, повторите запрос с тем же Idempotency-Key.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                    code: QUEUE_UNAVAILABLE
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+
+  /devices/{deviceId}/telemetry:
+    get:
+      tags:
+        - Telemetry
+      operationId: getDeviceTelemetry
+      summary: Получить историю показаний устройства
+      description: |
+        Возвращает ряд показаний за период. `interval=raw` отдаёт точки как
+        они записаны устройством, остальные значения — заранее посчитанные
+        агрегаты из `readings`/`daily_stats`.
+
+        Ограничения периода защищают партиционированную таблицу от тяжёлых
+        сканирований: для `raw` — не больше 7 суток, для `hour` — 90 суток,
+        для `day` и `month` — 2 года. Нарушение ограничения — `422`, а не
+        `400`: запрос синтаксически корректен, но объём данных слишком велик.
+
+        Большие ответы постраничные: `limit` и `cursor`. `nextCursor` равен
+        `null` на последней странице.
+      x-service: telemetry-service
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/XRequestId'
+        - name: metric
+          in: query
+          description: Метрика. По умолчанию `temperature`.
+          required: false
+          schema:
+            $ref: '#/components/schemas/Metric'
+          example: temperature
+        - name: from
+          in: query
+          description: Начало периода включительно (ISO 8601). По умолчанию — сутки назад.
+          required: false
+          schema:
+            type: string
+            format: date-time
+          example: '2026-01-14T00:00:00Z'
+        - name: to
+          in: query
+          description: Конец периода исключительно (ISO 8601). По умолчанию — текущий момент.
+          required: false
+          schema:
+            type: string
+            format: date-time
+          example: '2026-01-15T00:00:00Z'
+        - name: interval
+          in: query
+          description: Шаг ряда. `raw` — исходные точки, остальные — агрегаты.
+          required: false
+          schema:
+            type: string
+            enum:
+              - raw
+              - hour
+              - day
+              - month
+            default: hour
+        - name: limit
+          in: query
+          description: Размер страницы.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2000
+            default: 500
+        - name: cursor
+          in: query
+          description: Курсор следующей страницы из предыдущего ответа.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Ряд показаний
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetrySeries'
+              examples:
+                hourly:
+                  summary: Почасовой ряд за сутки
+                  value:
+                    deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                    metric: temperature
+                    unit: °C
+                    from: '2026-01-14T00:00:00Z'
+                    to: '2026-01-15T00:00:00Z'
+                    interval: hour
+                    points:
+                      - timestamp: '2026-01-14T00:00:00Z'
+                        value: 19.2
+                        min: 18.9
+                        max: 19.4
+                        avg: 19.2
+                      - timestamp: '2026-01-14T01:00:00Z'
+                        value: 19.0
+                        min: 18.7
+                        max: 19.1
+                        avg: 18.9
+                    nextCursor: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Устройство не найдено
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                deviceNotFound:
+                  summary: Устройства нет
+                  value:
+                    type: https://docs.warmhouse.ru/errors/device-not-found
+                    title: Устройство не найдено
+                    status: 404
+                    detail: Устройство с таким идентификатором не зарегистрировано.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/telemetry
+                    code: DEVICE_NOT_FOUND
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '422':
+          description: Период или метрика недопустимы
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                rangeTooLarge:
+                  summary: Слишком большой период для raw
+                  value:
+                    type: https://docs.warmhouse.ru/errors/range-too-large
+                    title: Слишком большой период
+                    status: 422
+                    detail: Для interval=raw период не может превышать 7 суток.
+                    instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/telemetry
+                    code: RANGE_TOO_LARGE
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+                    errors:
+                      - field: from
+                        message: Выберите период не длиннее 7 суток или interval=hour.
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /households/{householdId}/rules:
+    post:
+      tags:
+        - Automation
+      operationId: createRule
+      summary: Создать сценарий автоматизации
+      description: |
+        Создаёт правило «если — то» в доме. Сценарий состоит из триггера
+        (расписание или изменение состояния), необязательного условия и
+        списка действий. Действия — команды устройствам через сервис
+        устройств и push-уведомления.
+
+        Сервис сценариев проверяет, что устройства из триггера и действий
+        принадлежат этому дому и что модель поддерживает нужную capability:
+        для этого он синхронно обращается в сервис устройств. Ошибка проверки —
+        `422` с перечнем полей.
+
+        Создаётся версия `1`; каждое последующее изменение порождает
+        неизменяемую версию, поэтому журнал запусков остаётся корректным.
+      x-service: automation-service
+      parameters:
+        - $ref: '#/components/parameters/HouseholdId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleCreate'
+            examples:
+              heatingByTemperature:
+                summary: Обогрев при похолодании
+                value:
+                  name: Обогрев при похолодании
+                  enabled: true
+                  trigger:
+                    type: state-changed
+                    deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                    capability: temperature
+                  condition:
+                    metric: temperature
+                    deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                    operator: lt
+                    value: 18
+                    forSeconds: 600
+                  actions:
+                    - type: command
+                      deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                      capability: switch
+                      value: 'on'
+                    - type: push
+                      template: heating-on
+                      recipients:
+                        - owner
+              morningSchedule:
+                summary: Утреннее расписание
+                value:
+                  name: Свет в 07:00
+                  enabled: true
+                  trigger:
+                    type: schedule
+                    cron: '0 7 * * *'
+                    timezone: Asia/Irkutsk
+                  actions:
+                    - type: command
+                      deviceId: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+                      capability: switch
+                      value: 'on'
+      responses:
+        '201':
+          description: Сценарий создан
+          headers:
+            Location:
+              description: Ссылка на созданный сценарий
+              schema:
+                type: string
+                format: uri
+                example: /v1/rules/6b5a4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+              examples:
+                created:
+                  summary: Правило с версией 1
+                  value:
+                    id: 6b5a4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d
+                    householdId: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+                    name: Обогрев при похолодании
+                    enabled: true
+                    trigger:
+                      type: state-changed
+                      deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                      capability: temperature
+                    condition:
+                      metric: temperature
+                      deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                      operator: lt
+                      value: 18
+                      forSeconds: 600
+                    actions:
+                      - type: command
+                        deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+                        capability: switch
+                        value: 'on'
+                      - type: push
+                        template: heating-on
+                        recipients:
+                          - owner
+                    version: 1
+                    createdBy: 7c1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8
+                    createdAt: '2026-01-15T09:40:00Z'
+                    updatedAt: '2026-01-15T09:40:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Дом или устройство не найдены
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                deviceNotFound:
+                  summary: Устройство из действия не найдено
+                  value:
+                    type: https://docs.warmhouse.ru/errors/device-not-found
+                    title: Устройство не найдено
+                    status: 404
+                    detail: Устройство 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d не принадлежит этому дому.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/rules
+                    code: DEVICE_NOT_FOUND
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+        '422':
+          description: Правило некорректно
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidCron:
+                  summary: Некорректное расписание
+                  value:
+                    type: https://docs.warmhouse.ru/errors/invalid-rule
+                    title: Не удалось создать сценарий
+                    status: 422
+                    detail: Проверьте расписание и возможности устройств.
+                    instance: /v1/households/b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d/rules
+                    code: INVALID_RULE
+                    requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+                    errors:
+                      - field: trigger.cron
+                        message: Ожидается cron-выражение из пяти полей.
+                      - field: actions[0].capability
+                        message: Модель устройства не поддерживает switch.
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access-токен из `POST /auth/login`. Содержит `sub` (идентификатор
+        пользователя), `hh` (список домов с ролями) и срок жизни 15 минут.
+        Gateway проверяет подпись и срок, после чего передаёт в сервисы
+        `X-User-Id` и `X-Household-Id`.
+
+  parameters:
+    HouseholdId:
+      name: householdId
+      in: path
+      required: true
+      description: Идентификатор дома. Gateway проверяет, что он есть в токене.
+      schema:
+        type: string
+        format: uuid
+      example: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства.
+      schema:
+        type: string
+        format: uuid
+      example: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Ключ идемпотентности команды. Повтор с тем же ключом и телом
+        возвращает исходный `commandId`; повтор с другим телом — `409`.
+      schema:
+        type: string
+        format: uuid
+      example: 7f3c1a90-2b4d-4e6f-8a1c-3d5e7f9a1b2c
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Необязательный ключ идемпотентности создания сценария. Нужен, если
+        клиент повторяет запрос при таймауте, чтобы не создать дубль.
+      schema:
+        type: string
+        format: uuid
+      example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: |
+        Идентификатор запроса для сквозной трассировки. Если не передан,
+        gateway генерирует новый и возвращает его в ответе.
+      schema:
+        type: string
+        format: uuid
+      example: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+
+  headers:
+    XRequestId:
+      description: Идентификатор запроса, по которому ищутся логи и трейсы.
+      schema:
+        type: string
+        format: uuid
+      example: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+    XRateLimitRemaining:
+      description: Сколько запросов осталось в текущем окне лимита.
+      schema:
+        type: integer
+      example: 87
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            validation:
+              summary: Ошибка формата
+              value:
+                type: https://docs.warmhouse.ru/errors/validation
+                title: Некорректный запрос
+                status: 400
+                detail: Тело запроса не соответствует контракту.
+                instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                code: VALIDATION_ERROR
+                requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+                errors:
+                  - field: capability
+                    message: Обязательное поле.
+    Unauthorized:
+      description: Токен отсутствует, истёк или недействителен
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        WWW-Authenticate:
+          description: Схема аутентификации
+          schema:
+            type: string
+          example: Bearer realm="warmhouse"
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            expired:
+              summary: Истёк access-токен
+              value:
+                type: https://docs.warmhouse.ru/errors/token-expired
+                title: Требуется авторизация
+                status: 401
+                detail: Срок действия access-токена истёк, обновите его.
+                instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                code: TOKEN_EXPIRED
+                requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+    Forbidden:
+      description: Нет прав на объект
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            forbidden:
+              summary: Чужое устройство
+              value:
+                type: https://docs.warmhouse.ru/errors/forbidden
+                title: Нет доступа
+                status: 403
+                detail: Устройство принадлежит другому дому.
+                instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                code: FORBIDDEN
+                requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+    TooManyRequests:
+      description: Превышен лимит запросов
+      headers:
+        Retry-After:
+          description: Через сколько секунд повторить запрос
+          schema:
+            type: integer
+          example: 12
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            rateLimited:
+              summary: Слишком много запросов
+              value:
+                type: https://docs.warmhouse.ru/errors/rate-limited
+                title: Превышен лимит запросов
+                status: 429
+                detail: Не больше 100 запросов в минуту на пользователя.
+                instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/telemetry
+                code: RATE_LIMITED
+                requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+    InternalError:
+      description: Внутренняя ошибка сервиса
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            internal:
+              summary: Непредвиденная ошибка
+              value:
+                type: https://docs.warmhouse.ru/errors/internal
+                title: Внутренняя ошибка
+                status: 500
+                detail: Повторите запрос позже; если ошибка повторяется — обратитесь в поддержку.
+                instance: /v1/devices/9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d/commands
+                code: INTERNAL_ERROR
+                requestId: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+
+  schemas:
+    Problem:
+      type: object
+      description: |
+        Ошибка в формате RFC 7807 (`application/problem+json`). Поле `code`
+        машиночитаемо и стабильно, `detail` — для человека, `requestId`
+        связывает ответ с логами.
+      required:
+        - type
+        - title
+        - status
+        - code
+        - requestId
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Ссылка на описание класса ошибки.
+        title:
+          type: string
+          description: Краткое описание для человека.
+        status:
+          type: integer
+          description: HTTP-код ответа.
+        detail:
+          type: string
+          description: Подробное объяснение и подсказка, что делать.
+        instance:
+          type: string
+          format: uri
+          description: Путь запроса, на котором произошла ошибка.
+        code:
+          type: string
+          description: Стабильный машиночитаемый код ошибки.
+          example: DEVICE_NOT_FOUND
+        requestId:
+          type: string
+          format: uuid
+          description: Идентификатор запроса для поиска в логах.
+        errors:
+          type: array
+          description: Ошибки по конкретным полям (для 400 и 422).
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required:
+        - field
+        - message
+      properties:
+        field:
+          type: string
+          description: Путь к полю в теле запроса.
+          example: actions[0].capability
+        message:
+          type: string
+          description: Что не так с полем.
+          example: Модель устройства не поддерживает switch.
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+
+    LoginResponse:
+      type: object
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
+        - user
+      properties:
+        accessToken:
+          type: string
+          description: JWT для заголовка `Authorization`.
+        refreshToken:
+          type: string
+          description: Токен обновления; хранится клиентом в защищённом хранилище.
+        tokenType:
+          type: string
+          enum:
+            - Bearer
+        expiresIn:
+          type: integer
+          description: Срок жизни access-токена в секундах.
+          example: 900
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    UserProfile:
+      type: object
+      required:
+        - id
+        - email
+        - displayName
+        - households
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        locale:
+          type: string
+          example: ru-RU
+        households:
+          type: array
+          items:
+            $ref: '#/components/schemas/HouseholdRef'
+
+    HouseholdRef:
+      type: object
+      required:
+        - id
+        - name
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+            - owner
+            - member
+
+    Capability:
+      type: string
+      description: Возможность устройства. Набор задаётся моделью в каталоге.
+      enum:
+        - switch
+        - dim
+        - temperature
+        - lock
+        - camera
+        - motion
+
+    Protocol:
+      type: string
+      description: Протокол, которым управляется устройство.
+      enum:
+        - mqtt
+        - zigbee
+        - matter
+        - http
+
+    DeviceStatus:
+      type: string
+      enum:
+        - provisioning
+        - active
+        - offline
+        - decommissioned
+
+    Metric:
+      type: string
+      description: |
+        Метрика телеметрии. Не enum: новый датчик партнёра не должен требовать
+        изменения контракта, поэтому сервис проверяет метрику по модели.
+      example: temperature
+
+    DeviceModel:
+      type: object
+      required:
+        - id
+        - vendor
+        - modelCode
+        - name
+        - protocol
+        - capabilities
+        - isActive
+      properties:
+        id:
+          type: string
+          format: uuid
+        vendor:
+          type: string
+          example: PartnerTech
+        modelCode:
+          type: string
+          example: PT-RELAY-2
+        name:
+          type: string
+          example: Реле отопления PartnerTech 2 канала
+        protocol:
+          $ref: '#/components/schemas/Protocol'
+        capabilities:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Capability'
+        kitSku:
+          type: string
+          nullable: true
+          description: Артикул комплекта, в котором продаётся модуль.
+          example: KIT-HEAT-01
+        isActive:
+          type: boolean
+          description: Модель доступна для подключения.
+
+    DeviceState:
+      type: object
+      description: |
+        Desired — что хочет пользователь или сценарий, reported — что
+        подтвердило устройство. Расхождение означает, что команда ещё не
+        доставлена или устройство её не приняло.
+      required:
+        - desired
+        - reported
+        - updatedAt
+      properties:
+        desired:
+          type: object
+          additionalProperties: true
+          description: Желаемое состояние по capability.
+          example:
+            switch: 'on'
+        reported:
+          type: object
+          additionalProperties: true
+          description: Фактическое состояние по capability.
+          example:
+            switch: 'off'
+        updatedAt:
+          type: string
+          format: date-time
+
+    Device:
+      type: object
+      required:
+        - id
+        - householdId
+        - model
+        - serialNumber
+        - name
+        - status
+        - state
+        - online
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Комната; `null` — устройство ещё не распределено.
+        model:
+          $ref: '#/components/schemas/DeviceModel'
+        serialNumber:
+          type: string
+          description: Серийный номер, уникальный в экосистеме.
+          example: PT-RELAY-2-004821
+        name:
+          type: string
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/DeviceStatus'
+        state:
+          $ref: '#/components/schemas/DeviceState'
+        firmwareVersion:
+          type: string
+          nullable: true
+          example: 1.4.2
+        online:
+          type: boolean
+          description: Признак связи; вычисляется по `lastSeenAt`.
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ClaimRequest:
+      type: object
+      required:
+        - claimCode
+      properties:
+        claimCode:
+          type: string
+          description: Одноразовый код из комплекта.
+          pattern: '^[A-Z0-9]{2}-[A-Z0-9]{4}-[A-Z0-9]{4}$'
+          example: WH-7K3M-9QZ2
+        roomId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Комната для устройства; можно назначить позже.
+        name:
+          type: string
+          maxLength: 64
+          description: Имя устройства; по умолчанию — название модели.
+
+    ClaimResponse:
+      type: object
+      required:
+        - device
+        - claim
+      properties:
+        device:
+          $ref: '#/components/schemas/Device'
+        claim:
+          type: object
+          required:
+            - code
+            - activatedAt
+          properties:
+            code:
+              type: string
+            activatedAt:
+              type: string
+              format: date-time
+
+    CommandValue:
+      description: |
+        Значение команды. Тип зависит от capability: `switch` — строка
+        `on`/`off` или boolean, `dim` — число 0–100, `temperature` — число,
+        `lock` — `locked`/`unlocked`, для составных команд — объект.
+      oneOf:
+        - type: string
+        - type: number
+        - type: boolean
+        - type: object
+          additionalProperties: true
+      example: 'on'
+
+    CommandRequest:
+      type: object
+      required:
+        - capability
+        - value
+      properties:
+        capability:
+          $ref: '#/components/schemas/Capability'
+        value:
+          $ref: '#/components/schemas/CommandValue'
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 10
+          description: |
+            Сколько секунд команда остаётся актуальной. После истечения срока
+            она не отправляется повторно и получает статус `FAILED`.
+
+    CommandAccepted:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - status
+        - acceptedAt
+        - deadlineAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - ACCEPTED
+          description: |
+            Команда записана и опубликована. Дальнейшие статусы
+            (`DISPATCHED`, `ACKED`, `COMPLETED`, `FAILED`) приходят событием
+            `device.state-changed` в WebSocket.
+        acceptedAt:
+          type: string
+          format: date-time
+        deadlineAt:
+          type: string
+          format: date-time
+          description: Момент, после которого команда считается просроченной.
+
+    TelemetryPoint:
+      type: object
+      required:
+        - timestamp
+        - value
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        value:
+          type: number
+          description: Значение в точке; для агрегатов — последнее значение интервала.
+          example: 19.2
+        min:
+          type: number
+          nullable: true
+          description: Минимум в интервале (только для агрегатов).
+        max:
+          type: number
+          nullable: true
+          description: Максимум в интервале (только для агрегатов).
+        avg:
+          type: number
+          nullable: true
+          description: Среднее в интервале (только для агрегатов).
+
+    TelemetrySeries:
+      type: object
+      required:
+        - deviceId
+        - metric
+        - unit
+        - from
+        - to
+        - interval
+        - points
+        - nextCursor
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        metric:
+          $ref: '#/components/schemas/Metric'
+        unit:
+          type: string
+          description: Единица измерения, пришедшая от устройства.
+          example: °C
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        interval:
+          type: string
+          enum:
+            - raw
+            - hour
+            - day
+            - month
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/TelemetryPoint'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Курсор следующей страницы; `null` — страниц больше нет.
+
+    ScheduleTrigger:
+      type: object
+      required:
+        - type
+        - cron
+        - timezone
+      properties:
+        type:
+          type: string
+          enum:
+            - schedule
+        cron:
+          type: string
+          description: Cron-выражение из пяти полей.
+          example: '0 7 * * *'
+        timezone:
+          type: string
+          description: Часовой пояс дома для расчёта расписания.
+          example: Asia/Irkutsk
+
+    StateChangedTrigger:
+      type: object
+      required:
+        - type
+        - deviceId
+        - capability
+      properties:
+        type:
+          type: string
+          enum:
+            - state-changed
+        deviceId:
+          type: string
+          format: uuid
+        capability:
+          $ref: '#/components/schemas/Capability'
+
+    Trigger:
+      description: |
+        Когда запускать сценарий: по расписанию или при изменении состояния
+        устройства. Тип определяется полем `type`.
+      oneOf:
+        - $ref: '#/components/schemas/ScheduleTrigger'
+        - $ref: '#/components/schemas/StateChangedTrigger'
+      discriminator:
+        propertyName: type
+        mapping:
+          schedule: '#/components/schemas/ScheduleTrigger'
+          state-changed: '#/components/schemas/StateChangedTrigger'
+
+    Condition:
+      type: object
+      description: |
+        Дополнительная проверка перед действиями. Необязательна: без неё
+        сценарий срабатывает на каждый триггер.
+      required:
+        - metric
+        - operator
+        - value
+      properties:
+        metric:
+          $ref: '#/components/schemas/Metric'
+        deviceId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Устройство-источник; по умолчанию — устройство из триггера.
+        operator:
+          type: string
+          enum:
+            - lt
+            - lte
+            - gt
+            - gte
+            - eq
+        value:
+          type: number
+        forSeconds:
+          type: integer
+          minimum: 0
+          default: 0
+          description: |
+            Сколько секунд условие должно удерживаться, прежде чем выполнять
+            действия. Защищает от дребезга показаний.
+
+    CommandAction:
+      type: object
+      required:
+        - type
+        - deviceId
+        - capability
+        - value
+      properties:
+        type:
+          type: string
+          enum:
+            - command
+        deviceId:
+          type: string
+          format: uuid
+        capability:
+          $ref: '#/components/schemas/Capability'
+        value:
+          $ref: '#/components/schemas/CommandValue'
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 10
+
+    PushAction:
+      type: object
+      required:
+        - type
+        - template
+      properties:
+        type:
+          type: string
+          enum:
+            - push
+        template:
+          type: string
+          description: Имя шаблона уведомления.
+          example: heating-on
+        recipients:
+          type: array
+          description: Кому отправлять push.
+          items:
+            type: string
+            enum:
+              - owner
+              - members
+
+    Action:
+      oneOf:
+        - $ref: '#/components/schemas/CommandAction'
+        - $ref: '#/components/schemas/PushAction'
+      discriminator:
+        propertyName: type
+        mapping:
+          command: '#/components/schemas/CommandAction'
+          push: '#/components/schemas/PushAction'
+
+    RuleCreate:
+      type: object
+      required:
+        - name
+        - trigger
+        - actions
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        enabled:
+          type: boolean
+          default: true
+        trigger:
+          $ref: '#/components/schemas/Trigger'
+        condition:
+          $ref: '#/components/schemas/Condition'
+        actions:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/Action'
+
+    Rule:
+      allOf:
+        - $ref: '#/components/schemas/RuleCreate'
+        - type: object
+          required:
+            - id
+            - householdId
+            - version
+            - createdBy
+            - createdAt
+            - updatedAt
+          properties:
+            id:
+              type: string
+              format: uuid
+            householdId:
+              type: string
+              format: uuid
+            version:
+              type: integer
+              minimum: 1
+              description: Текущая версия правила; растёт при каждом изменении.
+            createdBy:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time

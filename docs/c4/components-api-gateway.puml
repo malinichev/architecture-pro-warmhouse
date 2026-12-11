@@ -1,0 +1,33 @@
+@startuml components-api-gateway
+!include vendor/C4_Component.puml
+
+title Компоненты контейнера «Шлюз API»
+
+Container_Boundary(gw, "Шлюз API — Go") {
+  Component(guard, "JWTMiddleware", "chi middleware, golang-jwt", "Проверяет access-токен и кладёт userId и householdId в запрос")
+  Component(controllers, "HTTP-обработчики", "net/http, go-playground/validator", "Публичные эндпоинты /v1: дома, устройства, команды, телеметрия, сценарии")
+  Component(realtime, "WSHub", "gorilla/websocket", "Подписка клиента на события устройства и телеметрию, рассылка обновлений")
+  Component(events, "EventConsumer", "amqp091-go", "Читает device.state-changed и передаёт обновление в WebSocket")
+  Component(upstream, "Клиенты сервисов", "net/http, retryablehttp", "HTTP-вызовы внутренних сервисов, таймауты и повторные попытки")
+  Component(limits, "RateLimitMiddleware", "x/time/rate", "Ограничение частоты запросов по пользователю и IP")
+}
+
+Container_Ext(auth, "Сервис доступа", "Go, REST", "Токен, дома и права")
+Container_Ext(device, "Сервис устройств", "Go, REST", "Устройства и команды")
+Container_Ext(telemetry, "Сервис телеметрии", "Go, REST", "История и графики")
+Container_Ext(automation, "Сервис сценариев", "Go, REST", "Правила автоматизации")
+ContainerQueue(rabbit, "RabbitMQ", "AMQP", "device.state-changed")
+
+Rel(guard, controllers, "Пропускает авторизованный запрос", "in-process")
+Rel(limits, controllers, "Ограничивает частоту", "in-process")
+Rel(controllers, upstream, "Вызывает доменные операции", "in-process")
+Rel(controllers, realtime, "Публикует обновления клиенту", "in-process")
+Rel(rabbit, events, "События состояния", "AMQP")
+Rel(events, realtime, "Обновление для WebSocket", "in-process")
+Rel(upstream, auth, "Проверка токена и прав", "HTTP / JSON")
+Rel(upstream, device, "Устройства и команды", "HTTP / JSON")
+Rel(upstream, telemetry, "Телеметрия", "HTTP / JSON")
+Rel(upstream, automation, "Сценарии", "HTTP / JSON")
+
+LAYOUT_WITH_LEGEND()
+@enduml

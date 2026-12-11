@@ -1,0 +1,616 @@
+asyncapi: '2.6.0'
+
+id: 'urn:warmhouse:events'
+
+info:
+  title: Экосистема «Тёплый дом» — асинхронные события
+  version: 1.0.0
+  description: |
+    Контракт асинхронного взаимодействия экосистемы «Тёплый дом» (To-Be).
+    Описывает очереди RabbitMQ, через которые сервисы обмениваются командами,
+    результатами и телеметрией, и MQTT-топики, по которым сервис устройств
+    общается с устройствами партнёров.
+
+    Общие правила:
+
+    * доставка at-least-once, поэтому все потребители идемпотентны;
+    * у сообщения есть `messageId` (уникальный идентификатор публикации) и
+      `correlationId` (идентификатор бизнес-операции: `commandId` для команды и
+      результата, `deviceId` для телеметрии);
+    * полезная нагрузка — JSON в UTF-8, время — ISO 8601 UTC;
+    * команда и результат связаны парой `(deviceId, commandId)`, повторная
+      доставка не создаёт вторую команду;
+    * события состояния публикуются в fanout-exchange: gateway и сервис
+      сценариев подписаны каждый своей очередью и получают копию события.
+  contact:
+    name: Команда «Тёплый дом»
+    url: https://warmhouse.ru
+    email: api@warmhouse.ru
+  license:
+    name: Proprietary
+
+tags:
+  - name: devices
+    description: Команды, результаты и состояние устройств
+  - name: telemetry
+    description: Поток показаний от устройств
+  - name: automation
+    description: События для правил и WebSocket-рассылки
+
+defaultContentType: application/json
+
+servers:
+  rabbitmq:
+    url: amqp://rabbitmq:5672
+    protocol: amqp
+    protocolVersion: '0.9.1'
+    description: |
+      Внутренняя шина сервисов. Обмен между сервисами идёт по AMQP,
+      MQTT-плагин RabbitMQ обслуживает устройства.
+    security:
+      - user-password: []
+  mqtt:
+    url: mqtt://rabbitmq:1883
+    protocol: mqtt
+    protocolVersion: '3.1.1'
+    description: |
+      MQTT-транспорт для устройств. У каждого устройства свои учётные данные и
+      ACL только на свой топик `home/{householdId}/{deviceId}/#`.
+    security:
+      - user-password: []
+
+channels:
+  device.command:
+    description: |
+      Очередь команд устройству. Публикует `CommandsService`, читает
+      `MqttTransport` сервиса устройств. Ключ маршрутизации — `deviceId`,
+      поэтому команды одного устройства обрабатываются по порядку.
+    servers:
+      - rabbitmq
+    bindings:
+      amqp:
+        is: queue
+        queue:
+          name: device.command
+          durable: true
+          exclusive: false
+          autoDelete: false
+          vhost: /
+    publish:
+      operationId: publishDeviceCommand
+      summary: Сервис устройств публикует команду
+      message:
+        $ref: '#/components/messages/DeviceCommand'
+    subscribe:
+      operationId: consumeDeviceCommand
+      summary: MQTT-транспорт забирает команду и отправляет её устройству
+      message:
+        $ref: '#/components/messages/DeviceCommand'
+
+  device.result:
+    description: |
+      Очередь результатов выполнения команд. Публикует `MqttTransport` после
+      ответа устройства, читает `ResultsConsumer` сервиса устройств: он
+      обновляет `reported_state` и статус команды.
+    servers:
+      - rabbitmq
+    bindings:
+      amqp:
+        is: queue
+        queue:
+          name: device.result
+          durable: true
+          exclusive: false
+          autoDelete: false
+          vhost: /
+    publish:
+      operationId: publishDeviceResult
+      summary: MQTT-транспорт публикует результат команды
+      message:
+        $ref: '#/components/messages/DeviceResult'
+    subscribe:
+      operationId: consumeDeviceResult
+      summary: Сервис устройств применяет результат
+      message:
+        $ref: '#/components/messages/DeviceResult'
+
+  device.telemetry:
+    description: |
+      Очередь нормализованных показаний. Публикует `MqttTransport`, читает
+      сервис телеметрии и пишет показания в партиционированную таблицу
+      `readings` пакетами.
+    servers:
+      - rabbitmq
+    bindings:
+      amqp:
+        is: queue
+        queue:
+          name: device.telemetry
+          durable: true
+          exclusive: false
+          autoDelete: false
+          vhost: /
+    publish:
+      operationId: publishDeviceTelemetry
+      summary: MQTT-транспорт публикует показание
+      message:
+        $ref: '#/components/messages/DeviceTelemetry'
+    subscribe:
+      operationId: consumeDeviceTelemetry
+      summary: Сервис телеметрии сохраняет показание
+      message:
+        $ref: '#/components/messages/DeviceTelemetry'
+
+  device.state-changed:
+    description: |
+      Fanout-exchange изменений состояния. Публикует сервис телеметрии после
+      записи свежего показания и сервис устройств после подтверждения команды;
+      gateway рассылает событие в WebSocket, сервис сценариев проверяет правила.
+      У каждого потребителя своя очередь, привязанная к exchange, поэтому оба
+      получают копию события.
+    servers:
+      - rabbitmq
+    bindings:
+      amqp:
+        is: exchange
+        exchange:
+          name: device.state-changed
+          type: fanout
+          durable: true
+          autoDelete: false
+          vhost: /
+    publish:
+      operationId: publishDeviceStateChanged
+      summary: Сервис телеметрии или сервис устройств публикует изменение состояния
+      message:
+        $ref: '#/components/messages/DeviceStateChanged'
+    subscribe:
+      operationId: consumeDeviceStateChanged
+      summary: Gateway и сервис сценариев получают изменение состояния
+      message:
+        $ref: '#/components/messages/DeviceStateChanged'
+
+  'home/{householdId}/{deviceId}/cmd':
+    description: |
+      MQTT-топик команды конкретному устройству. Публикует `MqttTransport`,
+      подписано устройство. ACL устройства разрешает только его собственный
+      топик.
+    servers:
+      - mqtt
+    parameters:
+      householdId:
+        description: Идентификатор дома.
+        schema:
+          type: string
+          format: uuid
+      deviceId:
+        description: Идентификатор устройства.
+        schema:
+          type: string
+          format: uuid
+    bindings:
+      mqtt:
+        topic: 'home/{householdId}/{deviceId}/cmd'
+    publish:
+      operationId: publishMqttCommand
+      summary: MQTT-транспорт отправляет команду устройству
+      message:
+        $ref: '#/components/messages/DeviceCommand'
+
+  'home/{householdId}/{deviceId}/state':
+    description: |
+      MQTT-топик состояния и телеметрии устройства. Публикует устройство,
+      подписан `MqttTransport`, который нормализует сообщение и раскладывает
+      его в `device.telemetry` и `device.result`.
+    servers:
+      - mqtt
+    parameters:
+      householdId:
+        description: Идентификатор дома.
+        schema:
+          type: string
+          format: uuid
+      deviceId:
+        description: Идентификатор устройства.
+        schema:
+          type: string
+          format: uuid
+    bindings:
+      mqtt:
+        topic: 'home/{householdId}/{deviceId}/state'
+    publish:
+      operationId: publishMqttState
+      summary: Устройство публикует состояние и показания
+      message:
+        $ref: '#/components/messages/DeviceStateReport'
+    subscribe:
+      operationId: consumeMqttState
+      summary: MQTT-транспорт принимает состояние устройства
+      message:
+        $ref: '#/components/messages/DeviceStateReport'
+
+components:
+  securitySchemes:
+    user-password:
+      type: userPassword
+      description: |
+        Для сервисов — учётная запись RabbitMQ из секретов окружения. Для
+        устройств — логин и пароль, выданные при активации claim-кода.
+
+  messages:
+    DeviceCommand:
+      name: DeviceCommand
+      title: Команда устройству
+      summary: Задание изменить состояние устройства по одной capability.
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          messageId:
+            type: string
+            format: uuid
+            description: Уникальный идентификатор публикации.
+          correlationId:
+            type: string
+            format: uuid
+            description: Идентификатор команды (`commandId`).
+          x-request-id:
+            type: string
+            format: uuid
+            description: Идентификатор исходного HTTP-запроса.
+      payload:
+        $ref: '#/components/schemas/DeviceCommandPayload'
+      examples:
+        - name: switchOn
+          summary: Включить реле отопления
+          headers:
+            messageId: 0f1e2d3c-4b5a-4697-8877-665544332211
+            correlationId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+            x-request-id: 5c2a9d10-7f4b-4c1e-9a3d-2b6e8f0a1c35
+          payload:
+            commandId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            householdId: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+            capability: switch
+            value: 'on'
+            deadline: '2026-01-15T09:35:40Z'
+            attempts: 1
+
+    DeviceResult:
+      name: DeviceResult
+      title: Результат выполнения команды
+      summary: Подтверждение устройства или ошибка выполнения.
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          messageId:
+            type: string
+            format: uuid
+          correlationId:
+            type: string
+            format: uuid
+            description: Идентификатор команды, к которой относится результат.
+      payload:
+        $ref: '#/components/schemas/DeviceResultPayload'
+      examples:
+        - name: acked
+          summary: Устройство подтвердило команду
+          headers:
+            messageId: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+            correlationId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+          payload:
+            commandId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            status: ACKED
+            reportedState:
+              switch: 'on'
+            completedAt: '2026-01-15T09:35:12Z'
+        - name: failed
+          summary: Устройство не выполнило команду
+          headers:
+            messageId: 2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d
+            correlationId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+          payload:
+            commandId: 4d3c2b1a-0f9e-4d8c-7b6a-5e4d3c2b1a09
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            status: FAILED
+            reportedState:
+              switch: 'off'
+            error: Реле не отвечает
+            completedAt: '2026-01-15T09:35:40Z'
+
+    DeviceTelemetry:
+      name: DeviceTelemetry
+      title: Показание телеметрии
+      summary: Нормализованное измерение от устройства.
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          messageId:
+            type: string
+            format: uuid
+          correlationId:
+            type: string
+            format: uuid
+            description: Идентификатор устройства.
+      payload:
+        $ref: '#/components/schemas/DeviceTelemetryPayload'
+      examples:
+        - name: temperature
+          summary: Температура в гостиной
+          headers:
+            messageId: 3c4d5e6f-7081-4a9b-8c1d-2e3f4a5b6c7d
+            correlationId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+          payload:
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            householdId: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+            metric: temperature
+            value: 17.4
+            unit: °C
+            recordedAt: '2026-01-15T09:34:58Z'
+
+    DeviceStateChanged:
+      name: DeviceStateChanged
+      title: Изменение состояния устройства
+      summary: Свежее показание или подтверждённое состояние для WebSocket и сценариев.
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          messageId:
+            type: string
+            format: uuid
+          correlationId:
+            type: string
+            format: uuid
+            description: Идентификатор устройства.
+      payload:
+        $ref: '#/components/schemas/DeviceStateChangedPayload'
+      examples:
+        - name: temperatureChanged
+          summary: Похолодало
+          headers:
+            messageId: 4d5e6f70-8192-4a0b-9c2d-3e4f5a6b7c8d
+            correlationId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+          payload:
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            householdId: b3f1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d
+            capability: temperature
+            state:
+              desired:
+                temperature: 22
+              reported:
+                temperature: 17.4
+            changedAt: '2026-01-15T09:34:58Z'
+            source: device
+
+    DeviceStateReport:
+      name: DeviceStateReport
+      title: Состояние устройства по MQTT
+      summary: Сообщение устройства о фактическом состоянии и измерениях.
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          messageId:
+            type: string
+            format: uuid
+      payload:
+        $ref: '#/components/schemas/DeviceStateReportPayload'
+      examples:
+        - name: report
+          summary: Устройство сообщает температуру
+          headers:
+            messageId: 5e6f7081-92a3-4b1c-8d3e-4f5a6b7c8d9e
+          payload:
+            deviceId: 9a7b6c5d-4e3f-4a2b-9c1d-0e8f7a6b5c4d
+            state:
+              switch: 'off'
+            measurements:
+              - metric: temperature
+                value: 17.4
+                unit: °C
+            reportedAt: '2026-01-15T09:34:58Z'
+
+  schemas:
+    CommandValue:
+      description: |
+        Значение команды. Тип зависит от capability: `switch` — строка
+        `on`/`off`, `dim` — число 0–100, `temperature` — число, `lock` —
+        `locked`/`unlocked`.
+      oneOf:
+        - type: string
+        - type: number
+        - type: boolean
+        - type: object
+          additionalProperties: true
+      example: 'on'
+
+    DeviceCommandPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - householdId
+        - capability
+        - value
+        - deadline
+        - attempts
+      properties:
+        commandId:
+          type: string
+          format: uuid
+          description: Идентификатор команды; ключ идемпотентности вместе с `deviceId`.
+        deviceId:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+        capability:
+          type: string
+          enum:
+            - switch
+            - dim
+            - temperature
+            - lock
+            - camera
+            - motion
+        value:
+          $ref: '#/components/schemas/CommandValue'
+        deadline:
+          type: string
+          format: date-time
+          description: После этого момента команда не отправляется повторно.
+        attempts:
+          type: integer
+          minimum: 1
+          description: Номер попытки доставки.
+
+    DeviceResultPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - status
+        - completedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - ACKED
+            - FAILED
+        reportedState:
+          type: object
+          additionalProperties: true
+          description: Фактическое состояние, которое подтвердило устройство.
+        error:
+          type: string
+          description: Причина отказа; отсутствует при `ACKED`.
+        completedAt:
+          type: string
+          format: date-time
+
+    DeviceTelemetryPayload:
+      type: object
+      required:
+        - deviceId
+        - householdId
+        - metric
+        - value
+        - unit
+        - recordedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+        metric:
+          type: string
+          description: |
+            Метрика не enum: новый датчик партнёра не должен требовать
+            изменения контракта.
+          example: temperature
+        value:
+          type: number
+        unit:
+          type: string
+          example: °C
+        recordedAt:
+          type: string
+          format: date-time
+          description: Время измерения по часам устройства.
+
+    DeviceStateChangedPayload:
+      type: object
+      required:
+        - deviceId
+        - householdId
+        - capability
+        - state
+        - changedAt
+        - source
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+        capability:
+          type: string
+          enum:
+            - switch
+            - dim
+            - temperature
+            - lock
+            - camera
+            - motion
+        state:
+          type: object
+          required:
+            - desired
+            - reported
+          properties:
+            desired:
+              type: object
+              additionalProperties: true
+            reported:
+              type: object
+              additionalProperties: true
+        changedAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum:
+            - device
+            - command
+            - automation
+          description: Что стало причиной изменения.
+
+    DeviceStateReportPayload:
+      type: object
+      required:
+        - deviceId
+        - state
+        - reportedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        state:
+          type: object
+          additionalProperties: true
+          description: Фактическое состояние по capability.
+        measurements:
+          type: array
+          description: Измерения, которые устройство отдаёт вместе с состоянием.
+          items:
+            type: object
+            required:
+              - metric
+              - value
+              - unit
+            properties:
+              metric:
+                type: string
+                example: temperature
+              value:
+                type: number
+              unit:
+                type: string
+                example: °C
+        reportedAt:
+          type: string
+          format: date-time

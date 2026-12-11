@@ -1,0 +1,30 @@
+site_name: «Тёплый дом» — архитектурная документация
+site_description: C4-модель, ER-модель и API экосистемы умных посёлков
+site_author: Команда «Тёплый дом»
+
+docs_dir: docs
+site_dir: site
+use_directory_urls: false
+
+exclude_docs: |
+  c4/vendor/README.md
+
+theme:
+  name: readthedocs
+  navigation_depth: 3
+  collapse_navigation: false
+
+nav:
+  - Обзор: index.md
+  - Домены и контексты: domains.md
+  - C4-модель: c4.md
+  - ER-модель: er.md
+  - API: api.md
+
+markdown_extensions:
+  - tables
+  - fenced_code
+  - toc:
+      permalink: true
+
+strict: true

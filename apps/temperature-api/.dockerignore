@@ -1,0 +1,11 @@
+# Keep the build context minimal: the Dockerfile copies files explicitly,
+# and this file protects the image if someone switches to `COPY . .`.
+node_modules
+npm-debug.log*
+.git
+.gitignore
+.DS_Store
+test
+*.md
+Dockerfile
+.dockerignore

@@ -1,0 +1,28 @@
+@startuml mvp-containers
+!include vendor/C4_Container.puml
+
+title MVP (Задание 6) — контейнеры и интеграции
+
+Person(owner, "Владелец дома", "Смотрит температуру и управляет устройствами")
+
+System_Ext(sensor, "Датчик / модуль", "Физическое устройство; в MVP имитируется temperature-api")
+
+System_Boundary(mvp, "Стенд MVP в docker-compose") {
+  Container(monolith, "Монолит", "Go, gin", "Датчики и PostgreSQL, прокси устройств, чтение телеметрии с запасным путём")
+  ContainerDb(db, "PostgreSQL", "PostgreSQL 16", "Таблица sensors монолита")
+  Container(temperature, "temperature-api", "Node.js", "Случайная температура по /temperature/{sensorId}")
+  Container(device, "Сервис устройств", "Python 3.12, ООП", "Реестр устройств, capabilities, команды, идемпотентность")
+  Container(telemetry, "Сервис телеметрии", "Java 21, ООП", "Свежие показания, история, периодический опрос датчиков")
+}
+
+Rel(owner, monolith, "REST /api/v1/sensors, /api/v1/devices", "HTTP/JSON")
+Rel(monolith, db, "Читает и пишет датчики", "SQL")
+Rel(monolith, telemetry, "Свежее показание датчика", "HTTP/JSON")
+Rel(monolith, temperature, "Запасной путь при сбое телеметрии", "HTTP/JSON")
+Rel(monolith, device, "Проксирует запросы к устройствам", "HTTP/JSON")
+Rel(device, monolith, "Импортирует датчики (sync)", "HTTP/JSON")
+Rel(telemetry, device, "Список устройств", "HTTP/JSON")
+Rel(telemetry, temperature, "Опрос показаний", "HTTP/JSON")
+Rel(temperature, sensor, "Имитирует показание", "")
+
+@enduml

@@ -1,0 +1,73 @@
+@startuml er-automation
+title Сервис сценариев — физическая ER-модель
+
+hide circle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam defaultFontSize 11
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #4A5568
+  HeaderBackgroundColor #F3EDFF
+}
+
+entity "rules" as rules {
+  * id : uuid <<PK>>
+  --
+  * household_id : uuid <<лог.>>
+  * name : text
+  * enabled : boolean
+  * trigger : jsonb
+  * condition : jsonb
+  * actions : jsonb
+  * version : integer
+  created_by : uuid <<лог.>>
+  * created_at : timestamptz
+  * updated_at : timestamptz
+}
+
+entity "rule_versions" as rule_versions {
+  * rule_id : uuid <<PK,FK>>
+  * version : integer <<PK>>
+  --
+  * definition : jsonb
+  * created_at : timestamptz
+}
+
+entity "rule_runs" as rule_runs {
+  * id : uuid <<PK>>
+  --
+  * rule_id : uuid <<FK>>
+  * rule_version : integer <<FK>>
+  * status : run_status
+  trigger_event_id : uuid
+  * idempotency_key : text <<UQ>>
+  * started_at : timestamptz
+  finished_at : timestamptz
+  error : text
+}
+
+entity "households\n(сервис доступа)" as ext_households <<внешняя>> {
+  * id : uuid <<PK>>
+}
+
+entity "users\n(сервис доступа)" as ext_users <<внешняя>> {
+  * id : uuid <<PK>>
+}
+
+rules ||--o{ rule_versions : "версии правила"
+rules ||--o{ rule_runs : "запуски"
+rule_versions ||--o{ rule_runs : "запуск по версии"
+
+ext_households ||..o{ rules : "household_id (лог.)"
+ext_users ||..o{ rules : "created_by (лог.)"
+
+legend right
+  **PK** — первичный ключ, **FK** — внешний ключ, **UQ** — уникальный индекс.
+  Сплошные связи — физические FK внутри БД сервиса,
+  пунктир — логическая ссылка на чужой сервис без FK.
+endlegend
+
+@enduml

@@ -1,0 +1,70 @@
+@startuml code-command-sequence
+!theme plain
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam shadowing false
+
+title C4, уровень кода: выполнение команды управления устройством (Go)
+
+actor "Владелец\n(веб-приложение)" as user
+participant "Шлюз API" as gw
+participant "CommandsService\n(сервис устройств)" as cmd
+participant "CatalogService\n(сервис устройств)" as cat
+database "PostgreSQL" as db
+queue "RabbitMQ\n(AMQP + MQTT)" as rmq
+participant "MqttTransport\n(сервис устройств)" as mqtt
+participant "Устройство" as dev
+participant "ResultsConsumer\n(сервис устройств)" as res
+participant "WSHub\n(Шлюз API)" as ws
+
+user -> gw : POST /v1/devices/{id}/commands\nIdempotency-Key: 7f3c…\n{capability:"switch", value:"on"}
+activate gw
+gw -> gw : JWTMiddleware: проверка токена и householdId
+gw -> cmd : POST /internal/commands
+activate cmd
+cmd -> cat : getCapabilities(deviceId)
+activate cat
+cat --> cmd : ["switch","dim"], protocol="mqtt", online=true
+deactivate cat
+cmd -> cmd : Валидация значения и лимита частоты
+cmd -> db : INSERT command (status=ACCEPTED)\nUNIQUE (device_id, request_id)
+activate db
+db --> cmd : commandId
+deactivate db
+cmd -> rmq : publish "device.command" {commandId, deviceId, capability, value}
+cmd --> gw : 202 {commandId, status:"ACCEPTED"}
+deactivate cmd
+gw --> user : 202 Accepted
+deactivate gw
+
+rmq -> mqtt : consume "device.command" (AMQP)
+activate mqtt
+mqtt -> rmq : MQTT publish home/{household}/{device}/cmd
+rmq -> dev : MQTT deliver
+activate dev
+dev --> rmq : MQTT ack + reported state
+deactivate dev
+rmq -> mqtt : MQTT state/result
+mqtt -> rmq : publish "device.result" {commandId, status:"ACKED"} (AMQP)
+deactivate mqtt
+
+rmq -> res : consume "device.result"
+activate res
+res -> db : UPDATE command SET status='COMPLETED',\nreported_state = …
+res -> rmq : publish "device.state-changed"
+deactivate res
+
+rmq -> ws : consume "device.state-changed"
+ws --> user : WebSocket: {deviceId, state}
+
+alt Устройство не ответило за 10 секунд
+  cmd -> cmd : RetryWorker: попытка < 3 → повторная публикация
+  cmd -> rmq : publish "device.command" (повтор)
+  note right of cmd
+    После трёх попыток команда получает
+    статус FAILED, а клиент — событие
+    command.failed по WebSocket.
+  end note
+end
+
+@enduml
